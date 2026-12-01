@@ -24,10 +24,11 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: maven
+          cache-dependency-path: cinebook-backend/pom.xml
 
       - name: Run Maven Checkstyle
         working-directory: ./cinebook-backend
-        run: mvn -B checkstyle:check
+        run: mvn -B checkstyle:check -Dmaven.wagon.http.retryHandler.count=5
 
   frontend-lint:
     name: Frontend Code Style (ESLint & Prettier)

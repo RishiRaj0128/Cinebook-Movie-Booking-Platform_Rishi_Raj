@@ -68,6 +68,7 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: maven
+          cache-dependency-path: cinebook-backend/pom.xml
 
       - name: Cache OWASP Dependency-Check Data
         uses: actions/cache@v4
