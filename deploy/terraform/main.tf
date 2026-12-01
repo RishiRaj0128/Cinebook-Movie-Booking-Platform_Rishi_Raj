@@ -44,12 +44,36 @@ resource "aws_security_group" "backend" {
     cidr_blocks = [var.my_ip_cidr]
   }
 
-  # Outbound access to fetch OS packages and container images
+  # Outbound access restricted strictly to HTTPS, HTTP, and DNS for OS packages and container image pulls
   egress {
-    description = "Allow all outbound traffic for OS updates and container image pulls"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
+    description = "Allow outbound HTTPS for dnf packages, GHCR, and container image pulls"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "Allow outbound HTTP for OS package mirror redirects"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "Allow outbound DNS (UDP)"
+    from_port   = 53
+    to_port     = 53
+    protocol    = "udp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "Allow outbound DNS (TCP)"
+    from_port   = 53
+    to_port     = 53
+    protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }
 
@@ -67,6 +91,12 @@ resource "aws_instance" "backend" {
   subnet_id                   = element(data.aws_subnets.default.ids, 0)
   vpc_security_group_ids      = [aws_security_group.backend.id]
   associate_public_ip_address = true
+
+  # Enforce IMDSv2 to protect instance credentials against SSRF
+  metadata_options {
+    http_endpoint = "enabled"
+    http_tokens   = "required"
+  }
 
   # Free-tier standard EBS volume (up to 30 GB gp2/gp3 is free tier eligible)
   root_block_device {

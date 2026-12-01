@@ -18,15 +18,36 @@ spec:
       labels:
         app: cinebook-backend
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 102
+        fsGroup: 102
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: backend
           # Supports both local build (kind load docker-image cinebook-backend:latest --name cinebook)
           # and pulling from GHCR if configured. imagePullPolicy: IfNotPresent uses local cluster image first.
           image: cinebook-backend:latest
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 102
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
           ports:
             - containerPort: 8080
               name: http
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
           env:
             # Run with in-memory H2 database so local testing requires zero external database or cloud credentials.
             # NOTE: Each pod replica runs its own separate in-memory H2 database instance.
@@ -73,3 +94,6 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}

@@ -1,17 +1,17 @@
 ==================================================================
 CineBook Pods and Health Verification
-Timestamp (UTC): 2026-11-16T11:49:16Z
+Timestamp (UTC): 2026-12-01T22:00:41Z
 ==================================================================
 
 --- 1. Pod Inventory (get pods -o wide) ---
 NAME                                READY   STATUS    RESTARTS   AGE   IP           NODE                     NOMINATED NODE   READINESS GATES
-cinebook-backend-6d5f4cdb47-dfpbc   1/1     Running   0          85s   10.244.0.5   cinebook-control-plane   <none>           <none>
-cinebook-backend-6d5f4cdb47-vh2nt   1/1     Running   0          85s   10.244.0.6   cinebook-control-plane   <none>           <none>
+cinebook-backend-7f5f545894-kfflz   1/1     Running   0          82s   10.244.0.5   cinebook-control-plane   <none>           <none>
+cinebook-backend-7f5f545894-wstlb   1/1     Running   0          82s   10.244.0.6   cinebook-control-plane   <none>           <none>
 
 --- 2. Deployment Specification & Replicas ---
 Name:                   cinebook-backend
 Namespace:              cinebook
-CreationTimestamp:      Mon, 16 Nov 2026 17:17:52 +0530
+CreationTimestamp:      Wed, 02 Dec 2026 03:29:19 +0530
 Labels:                 app=cinebook-backend
                         app.kubernetes.io/component=backend
                         app.kubernetes.io/name=cinebook-backend
@@ -26,9 +26,10 @@ Pod Template:
   Labels:  app=cinebook-backend
   Containers:
    backend:
-    Image:      cinebook-backend:latest
-    Port:       8080/TCP (http)
-    Host Port:  0/TCP (http)
+    Image:           cinebook-backend:latest
+    Port:            8080/TCP (http)
+    Host Port:       0/TCP (http)
+    SeccompProfile:  RuntimeDefault
     Limits:
       cpu:     500m
       memory:  768Mi
@@ -42,21 +43,26 @@ Pod Template:
       SPRING_PROFILES_ACTIVE:                     local
       MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED:  true
       PORT:                                       8080
-    Mounts:                                       <none>
-  Volumes:                                        <none>
-  Node-Selectors:                                 <none>
-  Tolerations:                                    <none>
+    Mounts:
+      /tmp from tmp-dir (rw)
+  Volumes:
+   tmp-dir:
+    Type:          EmptyDir (a temporary directory that shares a pod's lifetime)
+    Medium:        
+    SizeLimit:     <unset>
+  Node-Selectors:  <none>
+  Tolerations:     <none>
 Conditions:
   Type           Status  Reason
   ----           ------  ------
   Available      True    MinimumReplicasAvailable
   Progressing    True    NewReplicaSetAvailable
 OldReplicaSets:  <none>
-NewReplicaSet:   cinebook-backend-6d5f4cdb47 (2/2 replicas created)
+NewReplicaSet:   cinebook-backend-7f5f545894 (2/2 replicas created)
 Events:
   Type    Reason             Age   From                   Message
   ----    ------             ----  ----                   -------
-  Normal  ScalingReplicaSet  85s   deployment-controller  Scaled up replica set cinebook-backend-6d5f4cdb47 from 0 to 2
+  Normal  ScalingReplicaSet  82s   deployment-controller  Scaled up replica set cinebook-backend-7f5f545894 from 0 to 2
 
 --- 3. Actuator Health Endpoint HTTP Response (Port 30080) ---
 GET http://localhost:30080/actuator/health
@@ -72,7 +78,7 @@ Expires: 0
 X-Frame-Options: DENY
 Content-Type: application/vnd.spring-boot.actuator.v3+json
 Transfer-Encoding: chunked
-Date: Mon, 16 Nov 2026 11:49:17 GMT
+Date: Tue, 01 Dec 2026 22:00:42 GMT
 
 {"status":"UP","groups":["liveness","readiness"]}
 --- 4. Actuator Liveness Endpoint HTTP Response ---
@@ -88,7 +94,7 @@ Expires: 0
 X-Frame-Options: DENY
 Content-Type: application/vnd.spring-boot.actuator.v3+json
 Transfer-Encoding: chunked
-Date: Mon, 16 Nov 2026 11:49:18 GMT
+Date: Tue, 01 Dec 2026 22:00:42 GMT
 
 {"status":"UP"}
 --- 5. Actuator Readiness Endpoint HTTP Response ---
@@ -104,7 +110,7 @@ Expires: 0
 X-Frame-Options: DENY
 Content-Type: application/vnd.spring-boot.actuator.v3+json
 Transfer-Encoding: chunked
-Date: Mon, 16 Nov 2026 11:49:18 GMT
+Date: Tue, 01 Dec 2026 22:00:42 GMT
 
 {"status":"UP"}
 Stage 2 Exit Code: 0
