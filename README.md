@@ -125,7 +125,6 @@ flowchart TD
 
     subgraph Data["Database Tier"]
         DB[("PostgreSQL 16 + pgvector 384d")]
-        Redis[("Redis 7 (Compose Only; Simple Cache Default)")]
     end
 
     subgraph External["External Services"]
@@ -145,7 +144,6 @@ flowchart TD
     FastAPI -->|"LLM Tool Calling"| Groq
 
     JavaAPI -->|"ACID Transactions"| DB
-    JavaAPI -->|"Distributed Lock"| Redis
     FastAPI -->|"Vector HNSW / Hybrid Search"| DB
 
     JavaAPI -->|"Movie Import"| TMDB
@@ -266,8 +264,8 @@ stateDiagram-v2
 
 ### 5.1 Real-Time Seat Hold & Concurrency Control
 When a customer selects seats, the backend executes `SeatLockService.holdSeats()` inside a transactional lock.
-- Sets `ShowSeat.status = HELD` and `ShowSeat.lockedAt = LocalDateTime.now()`.
-- A background scheduler (`LockExpiryScheduler`) runs every 60 seconds to release seats where `lockedAt` exceeds 10 minutes.
+- Sets `ShowSeat.status = LOCKED`, `ShowSeat.lockedAt = LocalDateTime.now()`, and `ShowSeat.lockExpiresAt = now.plusMinutes(10)`.
+- A background scheduler (`LockExpiryScheduler`) runs every 30 seconds to release seats where `lockExpiresAt < now`.
 
 ### 5.2 Dynamic Tiered Pricing Model
 Seat prices are calculated via `PricingUtil.calculateSeatPrice()`:
@@ -513,9 +511,13 @@ Cinebook-Movie-Booking-Platform_Rishi_Raj/
 │   │   ├── components/                 # Modals (SeatMap, Ticket, FairExchange)
 │   │   └── services/api.ts             # REST client for backend and AI endpoints
 ├── deploy/                             # Production Deployment Manifests
-│   ├── k8s/                            # Kubernetes Deployments, Services & ConfigMaps
-│   └── monitoring/                     # Prometheus scraping config & Grafana dashboard
-├── docs/                               # Architecture, AWS deployment & AI evaluation reports
+│   ├── k8s/                            # Kubernetes Deployments, HPA, Services & ConfigMaps
+│   ├── kind-config.yaml                # Local kind Kubernetes cluster config
+│   ├── monitoring/                     # Prometheus scraping config & Grafana dashboard
+│   └── terraform/                      # AWS Free-Tier EC2 & Budgets Terraform IaC
+├── docs/                               # Architecture, deployment guides & evidence logs
+│   └── evidence/                       # Recorded kind, Compose & Terraform verification logs
+├── scripts/                            # k8s-up/down, aws-up/down, tf-validate & evidence scripts
 ├── docker-compose.yml                  # Full-stack local multi-container orchestration
 ├── README.md                          # Platform Technical Specification
 └── LICENSE                            # MIT License
@@ -524,6 +526,20 @@ Cinebook-Movie-Booking-Platform_Rishi_Raj/
 ---
 
 ## 11. Local Development & Setup Guide
+
+### Deployment Options & Evidence
+
+CineBook supports multiple deployment models across local and cloud environments:
+
+| Environment | Infrastructure / Orchestration | Health Endpoint | Documentation Link |
+|---|---|---|---|
+| **Local Multi-Container** | Docker Compose (`postgres`, `ai-service:8000`, `backend:8080`, `frontend:3000:8080`) | `http://localhost:8080/actuator/health` | [docs/deployment.md](docs/deployment.md#1-option-a-local-run-via-docker-compose) |
+| **Local Kubernetes** | kind (2 replicas, HPA, startup/liveness/readiness probes, NodePort 30080) | `http://localhost:30080/actuator/health` | [docs/deployment.md](docs/deployment.md#2-option-b-local-kubernetes-deployment-kind) |
+| **Cloud AWS (Free Tier)** | Terraform (single t3.micro EC2, restricted SG, SSM AMI, Budget Alarm) | `http://<EC2_IP>:8080/actuator/health` | [docs/deployment.md](docs/deployment.md#3-option-c-aws-cloud-infrastructure-terraform) |
+| **Hosted Production** | Render (Backend API + Neon PostgreSQL) & Netlify (Frontend CDN SPA) | `https://cinebook-movie-booking-platform-rishi-raj.onrender.com/actuator/health` | [docs/deployment.md](docs/deployment.md#4-option-d-production-demo-render--netlify) |
+
+- **Deployment History & Lessons Learned**: See [docs/deployment-history.md](docs/deployment-history.md)
+- **SRE & DevOps Evidence Matrix**: See [docs/evidence.md](docs/evidence.md)
 
 ### Prerequisites
 - **Requires JDK 21** (GraalVM or Temurin 21 — **Lombok fails under JDK 25** with `TypeTag :: UNKNOWN`)
@@ -541,7 +557,7 @@ cd Cinebook-Movie-Booking-Platform_Rishi_Raj
 
 ### Option A: 1-Click Multi-Container Deployment (Recommended)
 
-Run the entire platform (PostgreSQL 16 + pgvector, Redis, Java Backend, Python AI Microservice, React Frontend):
+Run the entire platform (PostgreSQL 16 + pgvector, Java Backend, Python AI Microservice, React Frontend):
 
 ```bash
 # 1. Copy environment template
@@ -561,9 +577,9 @@ Access points:
 
 ### Option B: Local Microservice Development
 
-#### 1. Start Database & Cache
+#### 1. Start Database
 ```bash
-docker compose up postgres redis -d
+docker compose up postgres -d
 ```
 
 #### 2. Run Python AI Microservice
@@ -604,14 +620,14 @@ npm run dev
 - **8 GitHub Actions Workflows (`.github/workflows/`):** `backend-ci.yml`, `frontend-ci.yml`, `ai-service-ci.yml`, `code-quality.yml`, `security.yml`, `dependency-security.yml`, `docker-security.yml`, and `quality-gate.yml` enforcing all **13 required gates** via `REQUIRED_GATES`.
 - **Security Scanners:** Gitleaks (secrets), GitHub CodeQL (`java-kotlin` & `javascript-typescript`), Semgrep OWASP Top 10, OWASP Dependency-Check, OSV-Scanner, Trivy (Dockerfile config & container images), and `npm audit`.
 - **3 Multi-Stage Non-Root Dockerfiles:** Backend (`appuser`), Frontend (`nginx-unprivileged` UID `101`), and AI Service (`appuser`).
-- **Kubernetes & AWS Free-Tier Terraform:** AI service manifests live in `deploy/k8s/`; backend `kind` cluster manifests, HPA, AWS EC2 Terraform configuration (`deploy/terraform/`), automation scripts, and `kind` test logs live on `feature/k8s-terraform-deploy` (scheduled for merge into `main`).
+- **Kubernetes & AWS Free-Tier Terraform:** AI service and backend `kind` cluster manifests (`deploy/k8s/`, `deploy/kind-config.yaml`), HPA, AWS EC2 Terraform configuration (`deploy/terraform/`), automation scripts (`scripts/`), and `kind` verification logs (`docs/evidence/`) live on `main`.
 
 ---
 
 ## 13. Known Limitations & Architectural Notes
 
 1. **JDK 21 Requirement:** Backend compilation uses Lombok (`pom.xml`), which fails on JDK 25 (`NoSuchFieldException: com.sun.tools.javac.code.TypeTag :: UNKNOWN`). Always run Maven with JDK 21 (`JAVA_HOME` pointing to Temurin/GraalVM 21).
-2. **Redis Not Used for Runtime Caching:** Although `spring-boot-starter-data-redis` is on the classpath and Redis is defined in `docker-compose.yml`, `CinebookApplication` excludes `RedisRepositoriesAutoConfiguration`, `application.yml` configures `spring.cache.type: simple` (local in-memory cache), Redis health probes are disabled, and the live Render deployment does not run a Redis service.
+2. **No Redis Caching (In-Memory Simple Cache Only):** CineBook uses Spring Boot's default local in-memory cache (`spring.cache.type: simple` in `application.yml`). Unused `spring-boot-starter-data-redis` and `docker-compose.yml` Redis definitions were removed; live Render deployment runs without Redis.
 3. **Saga Invocation Scope (Including Step 3 Status):** `BookingPaymentSagaCoordinator` (`HoldSeatStep` → `AuthorizePaymentStep` → `PostLedgerStep` → `ConfirmBookingStep`) and `SagaOrchestrator` implement and test 4-step reverse compensation—including `PostLedgerStep` reversal and `CRITICAL SAGA ALERT` tracking—in `PaymentConcurrencyAndIdempotencyTests`. However, the live HTTP payment endpoints (`PaymentController` → `PaymentService` / `PaymentEngineService`) execute idempotency, state transitions, and ledger transfers directly rather than invoking `runBookingSaga(...)`.
 4. **Kubernetes Rolling Restart Probe Result:** During the automated `kind` cluster verification (`docs/evidence/04-rolling-restart.txt`), the rolling restart drill recorded **240/242** HTTP `200` probes (**2 failed probes**, `RESULT: DEGRADED`, 151s rollout) and **77 seconds** for pod kill self-healing recovery (`docs/evidence/03-self-healing.txt`).
 5. **CI Scheduled Rate-Limit Note:** All Java workflows pin Temurin JDK 21; scheduled `Security & SAST Gate` run `46486561202` failed transiently due to a Maven Central `429 Too Many Requests` error during the CodeQL build step.

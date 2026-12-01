@@ -18,14 +18,6 @@ services:
     networks:
       - cinebook-network
 
-  redis:
-    image: redis:7-alpine
-    container_name: cinebook-redis
-    ports:
-      - "6379:6379"
-    networks:
-      - cinebook-network
-
   ai-service:
     build:
       context: ./cinebook-ai-service
@@ -54,14 +46,11 @@ services:
     container_name: cinebook-backend
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/cinebook
-      REDIS_HOST: redis
       AI_SERVICE_URL: http://ai-service:8000
       AI_INTERNAL_API_KEY: ${AI_INTERNAL_API_KEY:-cinebook-internal-secret-key-change-in-production}
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_started
       ai-service:
         condition: service_started
     ports:
@@ -75,7 +64,7 @@ services:
       dockerfile: Dockerfile
     container_name: cinebook-frontend
     ports:
-      - "3000:80"
+      - "3000:8080"
     depends_on:
       - backend
     networks:
