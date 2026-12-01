@@ -277,10 +277,82 @@ export const api = {
     const local = api.getLocalBookings().find((b) => b.id === bookingId);
     if (local) return local;
 
+    interface PublicBookingDto {
+      id: string;
+      status: Booking['status'];
+      movieTitle?: string;
+      showTime?: string;
+      theater?: string;
+      seatLabels?: string[];
+    }
+
     const res = await fetch(
       `${API_BASE}/bookings/public/${encodeURIComponent(bookingId)}`
     );
-    return handleResponse<Booking>(res);
+    const data = await handleResponse<PublicBookingDto & Partial<Booking>>(res);
+    if (data && data.movieTitle !== undefined) {
+      return {
+        id: data.id,
+        user: {
+          id: '',
+          email: 'Verified Gate Pass',
+          fullName: 'Ticket Holder',
+          role: 'CUSTOMER',
+        },
+        status: data.status,
+        totalAmount: 0,
+        createdAt: data.showTime || new Date().toISOString(),
+        show: {
+          id: data.id,
+          startTime: data.showTime || '',
+          endTime: data.showTime || '',
+          basePrice: 0,
+          isActive: true,
+          movie: {
+            id: data.id,
+            title: data.movieTitle,
+            description: '',
+            durationMinutes: 0,
+            genre: '',
+            language: '',
+            posterUrl: '',
+            backdropUrl: '',
+            trailerUrl: '',
+            rating: 0,
+            releaseDate: '',
+            isActive: true,
+          },
+          screen: {
+            id: data.id,
+            name: 'Auditorium',
+            totalRows: 0,
+            totalColumns: 0,
+            theater: {
+              id: data.id,
+              name: data.theater || 'CineBook Theater',
+              city: '',
+              address: '',
+            },
+          },
+        },
+        bookingSeats: (data.seatLabels || []).map((label: string, idx: number) => ({
+          id: `pub-seat-${idx}`,
+          showSeat: {
+            id: `pub-ss-${idx}`,
+            showId: data.id,
+            price: 0,
+            status: 'BOOKED',
+            seat: {
+              id: `pub-s-${idx}`,
+              rowLabel: label.replace(/[0-9]/g, ''),
+              seatNumber: Number(label.replace(/[^0-9]/g, '')) || 0,
+              seatType: 'REGULAR',
+            },
+          },
+        })),
+      };
+    }
+    return data as Booking;
   },
 
   async cancelBooking(bookingId: string): Promise<void> {

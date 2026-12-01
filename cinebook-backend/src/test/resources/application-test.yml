@@ -22,11 +22,6 @@ spring:
   cache:
     type: simple
 
-  data:
-    redis:
-      repositories:
-        enabled: false
-
 jwt:
   secret: cinebook-super-secret-key-minimum-256-bits-long-for-hs256-algorithm
   expiration-ms: 86400000

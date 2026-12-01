@@ -39,12 +39,7 @@ spring:
     baseline-on-migrate: true
 
   cache:
-    type: simple   # switch to 'redis' when Redis is running
-
-  data:
-    redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
+    type: simple
 
   mail:
     host: ${MAIL_HOST:smtp.gmail.com}
@@ -111,8 +106,6 @@ management:
       show-details: when-authorized
   health:
     mail:
-      enabled: false
-    redis:
       enabled: false
 
 # ===== SpringDoc / Swagger =====
