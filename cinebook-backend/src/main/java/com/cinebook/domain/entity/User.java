@@ -1,6 +1,7 @@
 package com.cinebook.domain.entity;
 
 import com.cinebook.domain.enums.UserRole;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -29,6 +30,7 @@ public class User implements UserDetails {
     private String email;
 
     @Column(nullable = false)
+    @JsonIgnore
     @ToString.Exclude
     private String password;
 
@@ -58,6 +60,7 @@ public class User implements UserDetails {
     }
 
     @Override
+    @JsonIgnore
     public String getPassword() { return password; }
 
     @Override
