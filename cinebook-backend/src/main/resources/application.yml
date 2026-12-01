@@ -39,12 +39,7 @@ spring:
     baseline-on-migrate: true
 
   cache:
-    type: simple   # switch to 'redis' when Redis is running
-
-  data:
-    redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
+    type: simple
 
   mail:
     host: ${MAIL_HOST:smtp.gmail.com}
@@ -91,7 +86,7 @@ app:
     allowed-origins: ${CORS_ORIGINS:*}
   seat-lock:
     duration-minutes: 10
-  frontend-url: ${FRONTEND_URL:https://coruscating-eclair-2724dd.netlify.app/}
+  frontend-url: ${FRONTEND_URL:https://rishiraj01.online/}
 
 # ===== CineBook AI Microservice Integration =====
 cinebook:
@@ -111,8 +106,6 @@ management:
       show-details: when-authorized
   health:
     mail:
-      enabled: false
-    redis:
       enabled: false
 
 # ===== SpringDoc / Swagger =====

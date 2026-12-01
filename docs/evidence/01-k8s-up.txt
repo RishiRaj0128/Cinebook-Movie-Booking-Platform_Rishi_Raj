@@ -1,0 +1,134 @@
+==================================================================
+CineBook kind Cluster Bootstrap Log
+Timestamp (UTC): 2026-12-01T21:57:36Z
+==================================================================
+==================================================================
+          CineBook Kubernetes Cluster Bootstrap (kind)            
+==================================================================
+[1/6] Checking required CLI tools...
+  - docker: FOUND (/c/Program Files/Docker/Docker/resources/bin/docker)
+  - kind: FOUND (/c/Users/HP/AppData/Local/Microsoft/WinGet/Packages/Kubernetes.kind_Microsoft.Winget.Source_8wekyb3d8bbwe/kind)
+  - kubectl: FOUND (/c/Program Files/Docker/Docker/resources/bin/kubectl)
+[2/6] Checking for kind cluster 'cinebook'...
+  - Creating kind cluster 'cinebook' using deploy/kind-config.yaml...
+Creating cluster "cinebook" ...
+ • Ensuring node image (kindest/node:v1.37.0) 🖼️  ...
+ ✓ Ensuring node image (kindest/node:v1.37.0) 🖼️
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+Set kubectl context to "kind-cinebook"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-cinebook
+
+Thanks for using kind! 😊
+[3/6] Building backend container image locally (cinebook-backend:latest)...
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 876B 0.0s done
+#1 DONE 0.1s
+
+#2 [internal] load metadata for docker.io/library/maven:3.9.6-eclipse-temurin-21
+#2 ...
+
+#3 [internal] load metadata for docker.io/library/eclipse-temurin:21-jre-alpine
+#3 DONE 1.8s
+
+#2 [internal] load metadata for docker.io/library/maven:3.9.6-eclipse-temurin-21
+#2 DONE 2.2s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 2B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [stage-1 1/4] FROM docker.io/library/eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
+#6 resolve docker.io/library/eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70 0.1s done
+#6 DONE 0.1s
+
+#7 [build 1/5] FROM docker.io/library/maven:3.9.6-eclipse-temurin-21@sha256:8d63d4c1902cb12d9e79a70671b18ebe26358cb592561af33ca1808f00d935cb
+#7 resolve docker.io/library/maven:3.9.6-eclipse-temurin-21@sha256:8d63d4c1902cb12d9e79a70671b18ebe26358cb592561af33ca1808f00d935cb 0.1s done
+#7 DONE 0.2s
+
+#5 [internal] load build context
+#5 transferring context: 11.98kB 0.0s done
+#5 DONE 0.1s
+
+#8 [build 3/5] COPY pom.xml .
+#8 CACHED
+
+#9 [stage-1 2/4] WORKDIR /app
+#9 CACHED
+
+#10 [build 2/5] WORKDIR /app
+#10 CACHED
+
+#11 [build 4/5] COPY src ./src
+#11 CACHED
+
+#12 [build 5/5] RUN mvn clean package -DskipTests
+#12 CACHED
+
+#13 [stage-1 3/4] RUN apk update && apk upgrade --no-cache &&     addgroup -S appgroup && adduser -S appuser -G appgroup
+#13 CACHED
+
+#14 [stage-1 4/4] COPY --from=build --chown=appuser:appgroup /app/target/cinebook-backend-1.0.0.jar app.jar
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:a35d1821e95df4d3927c96be97beacf6d7b42875f83060f06b773464c5eeb420 done
+#15 exporting config sha256:092390d4bc380c33f99f3898ec169cd0f1a16cade775a4ced2f43238e8d6fbfe done
+#15 exporting attestation manifest sha256:9a7d2a6ef06521fc5c6c345414e5cf24121e7249828b77808096565e0737164e
+#15 exporting attestation manifest sha256:9a7d2a6ef06521fc5c6c345414e5cf24121e7249828b77808096565e0737164e 0.1s done
+#15 exporting manifest list sha256:478b247db1d5ea79d048381138345f55fbbaf7ce5f2169f5c656d884acd3b61b 0.1s done
+#15 naming to docker.io/library/cinebook-backend:latest
+#15 naming to docker.io/library/cinebook-backend:latest 0.0s done
+#15 unpacking to docker.io/library/cinebook-backend:latest 0.0s done
+#15 DONE 0.4s
+[4/6] Sideloading image 'cinebook-backend:latest' into kind cluster 'cinebook'...
+Image: "cinebook-backend:latest" with ID "sha256:478b247db1d5ea79d048381138345f55fbbaf7ce5f2169f5c656d884acd3b61b" not yet present on node "cinebook-control-plane", loading...
+[5/6] Applying Kubernetes manifests...
+  - Applying Namespace...
+namespace/cinebook created
+  - Applying Deployment (replicas: 2, profile: local)...
+deployment.apps/cinebook-backend created
+  - Applying NodePort Service (hostPort: 30080 -> containerPort: 8080)...
+service/cinebook-backend created
+  - Applying HorizontalPodAutoscaler (CPU 70%, 2-4 replicas)...
+horizontalpodautoscaler.autoscaling/cinebook-backend-hpa created
+[6/6] Waiting for Deployment rollout to complete (timeout: 240s)...
+Waiting for deployment "cinebook-backend" rollout to finish: 0 of 2 updated replicas are available...
+Waiting for deployment "cinebook-backend" rollout to finish: 1 of 2 updated replicas are available...
+deployment "cinebook-backend" successfully rolled out
+==================================================================
+   CineBook Backend is successfully running on local Kubernetes!  
+==================================================================
+Active Pods:
+NAME                                READY   STATUS    RESTARTS   AGE   IP           NODE                     NOMINATED NODE   READINESS GATES
+cinebook-backend-7f5f545894-kfflz   1/1     Running   0          81s   10.244.0.5   cinebook-control-plane   <none>           <none>
+cinebook-backend-7f5f545894-wstlb   1/1     Running   0          81s   10.244.0.6   cinebook-control-plane   <none>           <none>
+
+Service Endpoint:
+NAME               TYPE       CLUSTER-IP     EXTERNAL-IP   PORT(S)          AGE
+cinebook-backend   NodePort   10.96.38.166   <none>        8080:30080/TCP   82s
+
+Verify cluster health with curl:
+  curl -s http://localhost:30080/actuator/health
+  curl -s http://localhost:30080/actuator/health/liveness
+  curl -s http://localhost:30080/actuator/health/readiness
+==================================================================
+
+Stage 1 Exit Code: 0
+Bootstrap completed successfully in 185s.

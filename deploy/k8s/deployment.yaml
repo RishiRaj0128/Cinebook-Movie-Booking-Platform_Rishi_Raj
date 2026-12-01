@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cinebook-backend
+  namespace: cinebook
+  labels:
+    app: cinebook-backend
+    app.kubernetes.io/name: cinebook-backend
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: cinebook-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cinebook-backend
+  template:
+    metadata:
+      labels:
+        app: cinebook-backend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 102
+        fsGroup: 102
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: backend
+          # Supports both local build (kind load docker-image cinebook-backend:latest --name cinebook)
+          # and pulling from GHCR if configured. imagePullPolicy: IfNotPresent uses local cluster image first.
+          image: cinebook-backend:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 102
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          ports:
+            - containerPort: 8080
+              name: http
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+          env:
+            # Run with in-memory H2 database so local testing requires zero external database or cloud credentials.
+            # NOTE: Each pod replica runs its own separate in-memory H2 database instance.
+            - name: SPRING_PROFILES_ACTIVE
+              value: "local"
+            # Explicitly enables Spring Boot Actuator Kubernetes liveness and readiness probe endpoints.
+            - name: MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED
+              value: "true"
+            - name: PORT
+              value: "8080"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "384Mi"
+            limits:
+              cpu: "500m"
+              memory: "768Mi"
+          # Startup probe: holds off liveness and readiness probes until JVM bootstrap completes.
+          # Allows up to 5s * 30 = 150s for slow cold-starts on resource-constrained developer laptops
+          # without prematurely restarting the container. Once successful, liveness takes over immediately.
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 30
+            timeoutSeconds: 3
+          # Liveness probe: checks if container JVM process remains responsive after startup.
+          # initialDelaySeconds is reduced to 5s because startupProbe already guards the bootstrap window.
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Readiness probe: checks if Spring Boot context is ready to accept user traffic.
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}

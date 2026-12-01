@@ -1,0 +1,20 @@
+==================================================================
+CineBook Rolling Restart (Zero-Downtime Verification)
+Timestamp (UTC): 2026-12-01T22:05:38Z
+Rollout Duration: 208 seconds
+Timeout Setting:  240 seconds
+==================================================================
+Total Probes Executed:   309
+Successful Probes (200): 309
+Failed Probes (non-200): 0
+0
+RESULT: DEGRADED (0
+0 requests failed during rollout)
+
+Final Pod Replicas:
+NAME                                READY   STATUS        RESTARTS   AGE     IP           NODE                     NOMINATED NODE   READINESS GATES
+cinebook-backend-75689f746-2h5n2    1/1     Running       0          103s    10.244.0.9   cinebook-control-plane   <none>           <none>
+cinebook-backend-75689f746-8pt9x    1/1     Running       0          3m29s   10.244.0.8   cinebook-control-plane   <none>           <none>
+cinebook-backend-7f5f545894-wstlb   1/1     Terminating   0          6m20s   10.244.0.6   cinebook-control-plane   <none>           <none>
+
+Stage 4 Exit Code: 0

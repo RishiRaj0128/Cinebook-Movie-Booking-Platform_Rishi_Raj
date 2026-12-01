@@ -1,16 +1,16 @@
 # 🎬 CineBook — Enterprise Movie Ticket Booking & Theater Management Platform
 
-[![Live Demo](https://img.shields.io/badge/Netlify-Live%20Frontend-00C7B7?style=for-the-badge&logo=netlify)](https://coruscating-eclair-2724dd.netlify.app/)
-[![Backend API](https://img.shields.io/badge/Render-Spring%20Boot%20API-46E3B7?style=for-the-badge&logo=render)](https://cinebook-api-6cw7.onrender.com)
+[![Live Demo](https://img.shields.io/badge/Netlify-Live%20Frontend-00C7B7?style=for-the-badge&logo=netlify)](https://rishiraj01.online/)
+[![Backend API](https://img.shields.io/badge/Render-Spring%20Boot%20API-46E3B7?style=for-the-badge&logo=render)](https://cinebook-movie-booking-platform-rishi-raj.onrender.com)
 [![Java 21](https://img.shields.io/badge/Java-21-orange.svg?style=for-the-badge&logo=openjdk)](https://www.oracle.com/java/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.5-brightgreen.svg?style=for-the-badge&logo=springboot)](https://spring.io/projects/spring-boot)
 [![React 18](https://img.shields.io/badge/React-18-blue.svg?style=for-the-badge&logo=react)](https://react.dev/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge)](LICENSE)
 [![Quality Gate](https://img.shields.io/badge/CI%2FCD-Quality%20Gate%20Enforced-blue?style=for-the-badge&logo=githubactions)](https://github.com/RishiRaj0128/Cinebook-Movie-Booking-Platform_Rishi_Raj/actions)
 
-> 🌐 **Live Web Application (Netlify):** [https://coruscating-eclair-2724dd.netlify.app/](https://coruscating-eclair-2724dd.netlify.app/)  
-> ⚙️ **Production REST API (Render):** [https://cinebook-api-6cw7.onrender.com](https://cinebook-api-6cw7.onrender.com)  
-> 📚 **Swagger / OpenAPI Docs:** [https://cinebook-api-6cw7.onrender.com/swagger-ui.html](https://cinebook-api-6cw7.onrender.com/swagger-ui.html)
+> 🌐 **Live Web Application (Netlify / Custom Domain):** [https://rishiraj01.online/](https://rishiraj01.online/)  
+> ⚙️ **Production REST API (Render):** [https://cinebook-movie-booking-platform-rishi-raj.onrender.com](https://cinebook-movie-booking-platform-rishi-raj.onrender.com)  
+> 📚 **Swagger / OpenAPI Docs:** [https://cinebook-movie-booking-platform-rishi-raj.onrender.com/swagger-ui.html](https://cinebook-movie-booking-platform-rishi-raj.onrender.com/swagger-ui.html)
 
 **CineBook** is a production-ready, full-stack movie ticket reservation and cinema management system engineered for high-concurrency ticket bookings, real-time seat locks, regional cinema discovery, embedded trailer streaming, and automated gate ticket pass validation.
 
@@ -52,7 +52,9 @@ Built with a **Spring Boot 3 (Java 21)** REST backend, **Neon Cloud PostgreSQL**
 9. [Security & Authentication Model](#9-security--authentication-model)
 10. [Repository Directory Structure](#10-repository-directory-structure)
 11. [Local Development & Setup Guide](#11-local-development--setup-guide)
-12. [License & Maintainers](#12-license--maintainers)
+12. [CI/CD Quality Gates & Kubernetes Infrastructure](#12-cicd-quality-gates--kubernetes-infrastructure)
+13. [Known Limitations & Architectural Notes](#13-known-limitations--architectural-notes)
+14. [License & Maintainers](#14-license--maintainers)
 
 ---
 
@@ -111,7 +113,7 @@ flowchart TD
     subgraph Core["Transactional Core (Port 8080)"]
         JavaAPI["Spring Boot REST API (Java 21)"]
         Ledger["Double-Entry Financial Ledger"]
-        SeatLock["Redis Pessimistic Seat Hold"]
+        SeatLock["JPA Pessimistic Seat Hold (FOR UPDATE)"]
     end
 
     subgraph AI["AI & Semantic Engine (Port 8000)"]
@@ -123,7 +125,6 @@ flowchart TD
 
     subgraph Data["Database Tier"]
         DB[("PostgreSQL 16 + pgvector 384d")]
-        Redis[("Redis 7 Distributed Cache & Locks")]
     end
 
     subgraph External["External Services"]
@@ -143,7 +144,6 @@ flowchart TD
     FastAPI -->|"LLM Tool Calling"| Groq
 
     JavaAPI -->|"ACID Transactions"| DB
-    JavaAPI -->|"Distributed Lock"| Redis
     FastAPI -->|"Vector HNSW / Hybrid Search"| DB
 
     JavaAPI -->|"Movie Import"| TMDB
@@ -264,8 +264,8 @@ stateDiagram-v2
 
 ### 5.1 Real-Time Seat Hold & Concurrency Control
 When a customer selects seats, the backend executes `SeatLockService.holdSeats()` inside a transactional lock.
-- Sets `ShowSeat.status = HELD` and `ShowSeat.lockedAt = LocalDateTime.now()`.
-- A background scheduler (`LockExpiryScheduler`) runs every 60 seconds to release seats where `lockedAt` exceeds 10 minutes.
+- Sets `ShowSeat.status = LOCKED`, `ShowSeat.lockedAt = LocalDateTime.now()`, and `ShowSeat.lockExpiresAt = now.plusMinutes(10)`.
+- A background scheduler (`LockExpiryScheduler`) runs every 30 seconds to release seats where `lockExpiresAt < now`.
 
 ### 5.2 Dynamic Tiered Pricing Model
 Seat prices are calculated via `PricingUtil.calculateSeatPrice()`:
@@ -341,13 +341,13 @@ CineBook's payment and transaction core is designed from the ground up to behave
 - Decimal rupees are converted strictly at API boundaries using the `Money` value object.
 
 ### 6.7 Saga Pattern & Distributed Compensation (4-Step End-to-End Orchestration)
-- Multi-step booking flows execute real database operations and compensations across all 4 steps:
+- Implemented in `BookingPaymentSagaCoordinator` and `SagaOrchestrator`, executing real database operations and reverse compensations across all 4 steps in integration tests (`PaymentConcurrencyAndIdempotencyTests`):
   1. `HoldSeatStep` ↔ `ReleaseSeatCompensation`: Acquires row locks and marks `ShowSeat` as `LOCKED` with expiration ↔ Releases locks back to `AVAILABLE`.
   2. `AuthorizePaymentStep` ↔ `VoidPaymentCompensation`: Debits user wallet and posts balanced ledger entry (`USER_WALLET` → `MERCHANT_ESCROW`) ↔ Credits wallet and reverses transfer.
-  3. `PostLedgerStep` ↔ `ReverseLedgerCompensation`: Posts double-entry transfer from `MERCHANT_ESCROW` to Cinema Revenue ↔ Posts compensating reverse transfer.
+  3. `PostLedgerStep` ↔ `ReverseLedgerCompensation`: Posts double-entry transfer from `USER_WALLET` to `MERCHANT_ESCROW` ↔ Posts compensating reverse transfer.
   4. `ConfirmBookingStep` ↔ `CancelBookingCompensation`: Updates `Booking` entity to `CONFIRMED` ↔ Marks booking `CANCELLED`.
-- If any downstream step fails, completed steps are rolled back in reverse order.
-- *Compensation Failures*: Any failure during compensation itself is marked as `COMPENSATION_FAILED`, logged with CRITICAL severity, and queued for the background reconciliation sweep.
+- If any downstream step fails (including after Step 3), completed steps are rolled back in reverse LIFO order.
+- *Compensation Failures*: Any failure during compensation itself is tracked in `SagaExecutionResult.failedCompensations()`, logged with CRITICAL severity (`CRITICAL SAGA ALERT`), and flagged for reconciliation sweep. *(Note: Live HTTP checkout currently routes through `PaymentService` / `PaymentEngineService` directly; see [Known Limitations](#13-known-limitations--architectural-notes).)*
 
 ### 6.8 Webhook Ingestion & Replay Deduplication
 - **Mock Payment Gateway**: Simulates realistic asynchronous webhook delivery with induced network timeouts and deliberate duplicate delivery (at-least-once delivery).
@@ -478,7 +478,8 @@ The exact IR and Agentic AI architectures built for CineBook directly transfer t
 ## 10. Repository Directory Structure
 
 ```
-Cinebook-Movie-Booking-Platform/
+Cinebook-Movie-Booking-Platform_Rishi_Raj/
+├── .github/workflows/                 # 8 CI/CD & security workflows + 13-check quality gate
 ├── cinebook-backend/                  # Spring Boot REST API
 │   ├── Dockerfile                     # Multi-stage production build container
 │   ├── pom.xml                        # Maven dependencies & Java 21 build specs
@@ -510,9 +511,13 @@ Cinebook-Movie-Booking-Platform/
 │   │   ├── components/                 # Modals (SeatMap, Ticket, FairExchange)
 │   │   └── services/api.ts             # REST client for backend and AI endpoints
 ├── deploy/                             # Production Deployment Manifests
-│   ├── k8s/                            # Kubernetes Deployments, Services & ConfigMaps
-│   └── monitoring/                     # Prometheus scraping config & Grafana dashboard
-├── docs/                               # Architecture, AWS deployment & AI evaluation reports
+│   ├── k8s/                            # Kubernetes Deployments, HPA, Services & ConfigMaps
+│   ├── kind-config.yaml                # Local kind Kubernetes cluster config
+│   ├── monitoring/                     # Prometheus scraping config & Grafana dashboard
+│   └── terraform/                      # AWS Free-Tier EC2 & Budgets Terraform IaC
+├── docs/                               # Architecture, deployment guides & evidence logs
+│   └── evidence/                       # Recorded kind, Compose & Terraform verification logs
+├── scripts/                            # k8s-up/down, aws-up/down, tf-validate & evidence scripts
 ├── docker-compose.yml                  # Full-stack local multi-container orchestration
 ├── README.md                          # Platform Technical Specification
 └── LICENSE                            # MIT License
@@ -522,17 +527,37 @@ Cinebook-Movie-Booking-Platform/
 
 ## 11. Local Development & Setup Guide
 
+### Deployment Options & Evidence
+
+CineBook supports multiple deployment models across local and cloud environments:
+
+| Environment | Infrastructure / Orchestration | Health Endpoint | Documentation Link |
+|---|---|---|---|
+| **Local Multi-Container** | Docker Compose (`postgres`, `ai-service:8000`, `backend:8080`, `frontend:3000:8080`) | `http://localhost:8080/actuator/health` | [docs/deployment.md](docs/deployment.md#1-option-a-local-run-via-docker-compose) |
+| **Local Kubernetes** | kind (2 replicas, HPA, startup/liveness/readiness probes, NodePort 30080) | `http://localhost:30080/actuator/health` | [docs/deployment.md](docs/deployment.md#2-option-b-local-kubernetes-deployment-kind) |
+| **Cloud AWS (Free Tier)** | Terraform (single t3.micro EC2, restricted SG, SSM AMI, Budget Alarm) | `http://<EC2_IP>:8080/actuator/health` | [docs/deployment.md](docs/deployment.md#3-option-c-aws-cloud-infrastructure-terraform) |
+| **Hosted Production** | Render (Backend API + Neon PostgreSQL) & Netlify (Frontend CDN SPA) | `https://cinebook-movie-booking-platform-rishi-raj.onrender.com/actuator/health` | [docs/deployment.md](docs/deployment.md#4-option-d-production-demo-render--netlify) |
+
+- **Deployment History & Lessons Learned**: See [docs/deployment-history.md](docs/deployment-history.md)
+- **SRE & DevOps Evidence Matrix**: See [docs/evidence.md](docs/evidence.md)
+
 ### Prerequisites
-- **Java 21 JDK** (GraalVM or Temurin)
-- **Node.js 18+** & **npm**
+- **Requires JDK 21** (GraalVM or Temurin 21 — **Lombok fails under JDK 25** with `TypeTag :: UNKNOWN`)
+- **Node.js 20+** & **npm**
 - **Python 3.12+** & **pip**
 - **Docker & Docker Compose**
+
+### Clone the Repository
+```bash
+git clone https://github.com/RishiRaj0128/Cinebook-Movie-Booking-Platform_Rishi_Raj.git
+cd Cinebook-Movie-Booking-Platform_Rishi_Raj
+```
 
 ---
 
 ### Option A: 1-Click Multi-Container Deployment (Recommended)
 
-Run the entire platform (PostgreSQL 16 + pgvector, Redis, Java Backend, Python AI Microservice, React Frontend):
+Run the entire platform (PostgreSQL 16 + pgvector, Java Backend, Python AI Microservice, React Frontend):
 
 ```bash
 # 1. Copy environment template
@@ -552,9 +577,9 @@ Access points:
 
 ### Option B: Local Microservice Development
 
-#### 1. Start Database & Cache
+#### 1. Start Database
 ```bash
-docker compose up postgres redis -d
+docker compose up postgres -d
 ```
 
 #### 2. Run Python AI Microservice
@@ -590,7 +615,26 @@ npm run dev
 
 ---
 
-## 12. License & Maintainers
+## 12. CI/CD Quality Gates & Kubernetes Infrastructure
+
+- **8 GitHub Actions Workflows (`.github/workflows/`):** `backend-ci.yml`, `frontend-ci.yml`, `ai-service-ci.yml`, `code-quality.yml`, `security.yml`, `dependency-security.yml`, `docker-security.yml`, and `quality-gate.yml` enforcing all **13 required gates** via `REQUIRED_GATES`.
+- **Security Scanners:** Gitleaks (secrets), GitHub CodeQL (`java-kotlin` & `javascript-typescript`), Semgrep OWASP Top 10, OWASP Dependency-Check, OSV-Scanner, Trivy (Dockerfile config & container images), and `npm audit`.
+- **3 Multi-Stage Non-Root Dockerfiles:** Backend (`appuser`), Frontend (`nginx-unprivileged` UID `101`), and AI Service (`appuser`).
+- **Kubernetes & AWS Free-Tier Terraform:** AI service and backend `kind` cluster manifests (`deploy/k8s/`, `deploy/kind-config.yaml`), HPA, AWS EC2 Terraform configuration (`deploy/terraform/`), automation scripts (`scripts/`), and `kind` verification logs (`docs/evidence/`) live on `main`.
+
+---
+
+## 13. Known Limitations & Architectural Notes
+
+1. **JDK 21 Requirement:** Backend compilation uses Lombok (`pom.xml`), which fails on JDK 25 (`NoSuchFieldException: com.sun.tools.javac.code.TypeTag :: UNKNOWN`). Always run Maven with JDK 21 (`JAVA_HOME` pointing to Temurin/GraalVM 21).
+2. **No Redis Caching (In-Memory Simple Cache Only):** CineBook uses Spring Boot's default local in-memory cache (`spring.cache.type: simple` in `application.yml`). Unused `spring-boot-starter-data-redis` and `docker-compose.yml` Redis definitions were removed; live Render deployment runs without Redis.
+3. **Saga Invocation Scope (Including Step 3 Status):** `BookingPaymentSagaCoordinator` (`HoldSeatStep` → `AuthorizePaymentStep` → `PostLedgerStep` → `ConfirmBookingStep`) and `SagaOrchestrator` implement and test 4-step reverse compensation—including `PostLedgerStep` reversal and `CRITICAL SAGA ALERT` tracking—in `PaymentConcurrencyAndIdempotencyTests`. However, the live HTTP payment endpoints (`PaymentController` → `PaymentService` / `PaymentEngineService`) execute idempotency, state transitions, and ledger transfers directly rather than invoking `runBookingSaga(...)`.
+4. **Kubernetes Hardened `kind` Verification Metrics:** Against the hardened non-root (`UID 101`, `readOnlyRootFilesystem: true`) `kind` manifests (`docs/evidence/`), initial rollout reached Ready in **81s**, pod-kill self-healing recovered 2/2 replicas in **87 seconds** (`03-self-healing.txt`), and a 208s rolling restart achieved **309/309 HTTP `200` probes** (`0` failed probes in `04-rolling-restart.txt`, where `scripts/collect-evidence.sh:202` `grep -v -c || echo 0` outputs `0\n0` when zero failures occur). HPA reports `<unknown>` CPU metrics when `metrics-server` is not pre-installed in `kind` (`05-hpa-and-events.txt`).
+5. **CI Scheduled Rate-Limit Note:** All Java workflows pin Temurin JDK 21; scheduled `Security & SAST Gate` run `46486561202` failed transiently due to a Maven Central `429 Too Many Requests` error during the CodeQL build step.
+
+---
+
+## 14. License & Maintainers
 
 This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
 

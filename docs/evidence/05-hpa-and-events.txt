@@ -1,0 +1,91 @@
+==================================================================
+CineBook HPA Status & Cluster Events
+Timestamp (UTC): 2026-12-01T22:05:39Z
+==================================================================
+
+--- 1. HorizontalPodAutoscaler Status ---
+NAME                   REFERENCE                     TARGETS              MINPODS   MAXPODS   REPLICAS   AGE
+cinebook-backend-hpa   Deployment/cinebook-backend   cpu: <unknown>/70%   2         4         2          6m19s
+Name:                                                  cinebook-backend-hpa
+Namespace:                                             cinebook
+Labels:                                                app=cinebook-backend
+                                                       app.kubernetes.io/component=backend
+                                                       app.kubernetes.io/name=cinebook-backend
+                                                       app.kubernetes.io/part-of=cinebook-platform
+Annotations:                                           <none>
+CreationTimestamp:                                     Wed, 02 Dec 2026 03:29:20 +0530
+Reference:                                             Deployment/cinebook-backend
+Metrics:                                               ( current / target )
+  resource cpu on pods  (as a percentage of request):  <unknown> / 70%
+Min replicas:                                          2
+Max replicas:                                          4
+Deployment pods:                                       2 current / 0 desired
+Conditions:
+  Type           Status  Reason                   Message
+  ----           ------  ------                   -------
+  AbleToScale    True    SucceededGetScale        the HPA controller was able to get the target's current scale
+  ScalingActive  False   FailedGetResourceMetric  the HPA was unable to compute the replica count: failed to get cpu utilization: unable to get metrics for resource cpu: unable to fetch metrics from resource metrics API: the server could not find the requested resource (get pods.metrics.k8s.io)
+Events:
+  Type     Reason                        Age                     From                       Message
+  ----     ------                        ----                    ----                       -------
+  Warning  FailedComputeMetricsReplicas  3m34s (x12 over 6m19s)  horizontal-pod-autoscaler  invalid metrics (1 invalid out of 1), first error is: failed to get cpu resource metric value: failed to get cpu utilization: unable to get metrics for resource cpu: unable to fetch metrics from resource metrics API: the server could not find the requested resource (get pods.metrics.k8s.io)
+  Warning  FailedGetResourceMetric       78s (x21 over 6m19s)    horizontal-pod-autoscaler  failed to get cpu utilization: unable to get metrics for resource cpu: unable to fetch metrics from resource metrics API: the server could not find the requested resource (get pods.metrics.k8s.io)
+
+--- 2. Recent Kubernetes Namespace Events ---
+LAST SEEN   TYPE      REASON                         OBJECT                                         MESSAGE
+6m20s       Normal    Scheduled                      pod/cinebook-backend-7f5f545894-kfflz          Successfully assigned cinebook/cinebook-backend-7f5f545894-kfflz to cinebook-control-plane
+6m20s       Normal    Scheduled                      pod/cinebook-backend-7f5f545894-wstlb          Successfully assigned cinebook/cinebook-backend-7f5f545894-wstlb to cinebook-control-plane
+6m20s       Normal    ScalingReplicaSet              deployment/cinebook-backend                    Scaled up replica set cinebook-backend-7f5f545894 from 0 to 2
+6m20s       Normal    SuccessfulCreate               replicaset/cinebook-backend-7f5f545894         Created pod: cinebook-backend-7f5f545894-kfflz
+6m20s       Normal    SuccessfulCreate               replicaset/cinebook-backend-7f5f545894         Created pod: cinebook-backend-7f5f545894-wstlb
+3m34s       Warning   FailedComputeMetricsReplicas   horizontalpodautoscaler/cinebook-backend-hpa   invalid metrics (1 invalid out of 1), first error is: failed to get cpu resource metric value: failed to get cpu utilization: unable to get metrics for resource cpu: unable to fetch metrics from resource metrics API: the server could not find the requested resource (get pods.metrics.k8s.io)
+78s         Warning   FailedGetResourceMetric        horizontalpodautoscaler/cinebook-backend-hpa   failed to get cpu utilization: unable to get metrics for resource cpu: unable to fetch metrics from resource metrics API: the server could not find the requested resource (get pods.metrics.k8s.io)
+6m18s       Normal    Started                        pod/cinebook-backend-7f5f545894-kfflz          Container started
+6m18s       Normal    Pulled                         pod/cinebook-backend-7f5f545894-wstlb          Container image "cinebook-backend:latest" already present on machine and can be accessed by the pod
+6m18s       Normal    Created                        pod/cinebook-backend-7f5f545894-kfflz          Container created
+6m18s       Normal    Pulled                         pod/cinebook-backend-7f5f545894-kfflz          Container image "cinebook-backend:latest" already present on machine and can be accessed by the pod
+6m18s       Normal    Created                        pod/cinebook-backend-7f5f545894-wstlb          Container created
+6m18s       Normal    Started                        pod/cinebook-backend-7f5f545894-wstlb          Container started
+5m19s       Warning   Unhealthy                      pod/cinebook-backend-7f5f545894-kfflz          Startup probe failed: Get "http://10.244.0.5:8080/actuator/health/liveness": dial tcp 10.244.0.5:8080: connect: connection refused
+5m19s       Warning   Unhealthy                      pod/cinebook-backend-7f5f545894-wstlb          Startup probe failed: Get "http://10.244.0.6:8080/actuator/health/liveness": dial tcp 10.244.0.6:8080: connect: connection refused
+5m7s        Warning   Unhealthy                      pod/cinebook-backend-7f5f545894-kfflz          Readiness probe failed: HTTP probe failed with statuscode: 503
+5m11s       Warning   Unhealthy                      pod/cinebook-backend-7f5f545894-wstlb          Startup probe failed: Get "http://10.244.0.6:8080/actuator/health/liveness": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+5m4s        Warning   Unhealthy                      pod/cinebook-backend-7f5f545894-wstlb          Readiness probe failed: HTTP probe failed with statuscode: 503
+4m56s       Normal    Scheduled                      pod/cinebook-backend-7f5f545894-fq75h          Successfully assigned cinebook/cinebook-backend-7f5f545894-fq75h to cinebook-control-plane
+4m56s       Normal    Killing                        pod/cinebook-backend-7f5f545894-kfflz          Stopping container backend
+4m56s       Normal    SuccessfulCreate               replicaset/cinebook-backend-7f5f545894         Created pod: cinebook-backend-7f5f545894-fq75h
+4m55s       Normal    Pulled                         pod/cinebook-backend-7f5f545894-fq75h          Container image "cinebook-backend:latest" already present on machine and can be accessed by the pod
+4m55s       Normal    Created                        pod/cinebook-backend-7f5f545894-fq75h          Container created
+4m54s       Normal    Started                        pod/cinebook-backend-7f5f545894-fq75h          Container started
+3m51s       Warning   Unhealthy                      pod/cinebook-backend-7f5f545894-fq75h          Startup probe failed: Get "http://10.244.0.7:8080/actuator/health/liveness": dial tcp 10.244.0.7:8080: connect: connection refused
+3m43s       Warning   Unhealthy                      pod/cinebook-backend-7f5f545894-fq75h          Startup probe failed: Get "http://10.244.0.7:8080/actuator/health/liveness": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+3m36s       Warning   Unhealthy                      pod/cinebook-backend-7f5f545894-fq75h          Readiness probe failed: HTTP probe failed with statuscode: 503
+3m29s       Normal    SuccessfulCreate               replicaset/cinebook-backend-75689f746          Created pod: cinebook-backend-75689f746-8pt9x
+3m29s       Normal    Scheduled                      pod/cinebook-backend-75689f746-8pt9x           Successfully assigned cinebook/cinebook-backend-75689f746-8pt9x to cinebook-control-plane
+3m29s       Normal    ScalingReplicaSet              deployment/cinebook-backend                    Scaled up replica set cinebook-backend-75689f746 from 0 to 1
+3m28s       Normal    Started                        pod/cinebook-backend-75689f746-8pt9x           Container started
+3m28s       Normal    Created                        pod/cinebook-backend-75689f746-8pt9x           Container created
+3m28s       Normal    Pulled                         pod/cinebook-backend-75689f746-8pt9x           Container image "cinebook-backend:latest" already present on machine and can be accessed by the pod
+2m29s       Warning   Unhealthy                      pod/cinebook-backend-75689f746-8pt9x           Startup probe failed: Get "http://10.244.0.8:8080/actuator/health/liveness": dial tcp 10.244.0.8:8080: connect: connection refused
+2m21s       Warning   Unhealthy                      pod/cinebook-backend-75689f746-8pt9x           Startup probe failed: Get "http://10.244.0.8:8080/actuator/health/liveness": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+108s        Warning   Unhealthy                      pod/cinebook-backend-75689f746-8pt9x           Readiness probe failed: HTTP probe failed with statuscode: 503
+2m1s        Warning   Unhealthy                      pod/cinebook-backend-75689f746-8pt9x           Readiness probe failed: Get "http://10.244.0.8:8080/actuator/health/readiness": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+103s        Normal    SuccessfulDelete               replicaset/cinebook-backend-7f5f545894         Deleted pod: cinebook-backend-7f5f545894-fq75h
+103s        Normal    Killing                        pod/cinebook-backend-7f5f545894-fq75h          Stopping container backend
+103s        Normal    SuccessfulCreate               replicaset/cinebook-backend-75689f746          Created pod: cinebook-backend-75689f746-2h5n2
+103s        Normal    ScalingReplicaSet              deployment/cinebook-backend                    Scaled up replica set cinebook-backend-75689f746 from 1 to 2
+103s        Normal    Scheduled                      pod/cinebook-backend-75689f746-2h5n2           Successfully assigned cinebook/cinebook-backend-75689f746-2h5n2 to cinebook-control-plane
+103s        Normal    ScalingReplicaSet              deployment/cinebook-backend                    Scaled down replica set cinebook-backend-7f5f545894 from 2 to 1
+101s        Warning   Unhealthy                      pod/cinebook-backend-7f5f545894-fq75h          Readiness probe failed: Get "http://10.244.0.7:8080/actuator/health/readiness": dial tcp 10.244.0.7:8080: connect: connection refused
+100s        Normal    Started                        pod/cinebook-backend-75689f746-2h5n2           Container started
+100s        Normal    Created                        pod/cinebook-backend-75689f746-2h5n2           Container created
+100s        Normal    Pulled                         pod/cinebook-backend-75689f746-2h5n2           Container image "cinebook-backend:latest" already present on machine and can be accessed by the pod
+27s         Warning   Unhealthy                      pod/cinebook-backend-75689f746-2h5n2           Startup probe failed: Get "http://10.244.0.9:8080/actuator/health/liveness": dial tcp 10.244.0.9:8080: connect: connection refused
+93s         Warning   Unhealthy                      pod/cinebook-backend-7f5f545894-fq75h          Readiness probe failed: Get "http://10.244.0.7:8080/actuator/health/readiness": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+19s         Warning   Unhealthy                      pod/cinebook-backend-75689f746-2h5n2           Startup probe failed: Get "http://10.244.0.9:8080/actuator/health/liveness": context deadline exceeded (Client.Timeout exceeded while awaiting headers)
+7s          Warning   Unhealthy                      pod/cinebook-backend-75689f746-2h5n2           Readiness probe failed: HTTP probe failed with statuscode: 503
+2s          Normal    SuccessfulDelete               replicaset/cinebook-backend-7f5f545894         Deleted pod: cinebook-backend-7f5f545894-wstlb
+2s          Normal    Killing                        pod/cinebook-backend-7f5f545894-wstlb          Stopping container backend
+2s          Normal    ScalingReplicaSet              deployment/cinebook-backend                    Scaled down replica set cinebook-backend-7f5f545894 from 1 to 0
+
+Stage 5 Exit Code: 0

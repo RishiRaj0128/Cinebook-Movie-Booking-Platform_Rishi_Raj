@@ -21,8 +21,8 @@ class Settings(BaseSettings):
     CORS_ORIGINS: List[str] = [
         "http://localhost:3000",
         "http://localhost:5173",
-        "https://coruscating-eclair-2724dd.netlify.app",
-        "https://cinebookmovie.netlify.app",
+        "https://rishiraj01.online",
+        "https://www.rishiraj01.online",
     ]
 
     # Service Security

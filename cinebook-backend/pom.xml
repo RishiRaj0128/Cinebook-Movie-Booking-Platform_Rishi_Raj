@@ -102,12 +102,6 @@
       <artifactId>flyway-database-postgresql</artifactId>
     </dependency>
 
-    <!-- ===== Redis Cache ===== -->
-    <dependency>
-      <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-starter-data-redis</artifactId>
-    </dependency>
-
     <!-- ===== JWT ===== -->
     <dependency>
       <groupId>io.jsonwebtoken</groupId>
