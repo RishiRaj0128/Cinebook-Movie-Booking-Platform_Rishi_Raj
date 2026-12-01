@@ -91,7 +91,7 @@ app:
     allowed-origins: ${CORS_ORIGINS:*}
   seat-lock:
     duration-minutes: 10
-  frontend-url: ${FRONTEND_URL:https://coruscating-eclair-2724dd.netlify.app/}
+  frontend-url: ${FRONTEND_URL:https://rishiraj01.online/}
 
 # ===== CineBook AI Microservice Integration =====
 cinebook:

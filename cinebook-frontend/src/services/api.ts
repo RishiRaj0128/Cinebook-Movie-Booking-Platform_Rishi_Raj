@@ -13,7 +13,7 @@ import { FALLBACK_MOVIES } from './fallbackMovies';
 
 const API_BASE =
   import.meta.env.VITE_API_BASE_URL ||
-  'https://cinebook-api-6cw7.onrender.com/api';
+  'https://cinebook-movie-booking-platform-rishi-raj.onrender.com/api';
 
 function getHeaders(): HeadersInit {
   const token = localStorage.getItem('token');
