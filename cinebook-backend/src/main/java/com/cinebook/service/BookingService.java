@@ -5,6 +5,7 @@ import com.cinebook.domain.enums.BookingStatus;
 import com.cinebook.domain.enums.SeatStatus;
 import com.cinebook.domain.repository.*;
 import com.cinebook.dto.request.CreateBookingRequest;
+import com.cinebook.dto.response.PublicBookingResponse;
 import com.cinebook.exception.BadRequestException;
 import com.cinebook.exception.ResourceNotFoundException;
 import com.cinebook.exception.SeatsUnavailableException;
@@ -151,8 +152,40 @@ public class BookingService {
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
     }
 
-    public Booking getPublicBooking(UUID bookingId) {
-        return bookingRepository.findByIdWithDetails(bookingId)
+    @Transactional(readOnly = true)
+    public PublicBookingResponse getPublicBooking(UUID bookingId) {
+        Booking booking = bookingRepository.findByIdWithDetails(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
+
+        Show show = booking.getShow();
+        String movieTitle = (show != null && show.getMovie() != null)
+                ? show.getMovie().getTitle()
+                : "Movie";
+        LocalDateTime showTime = (show != null) ? show.getStartTime() : null;
+        String theater = (show != null && show.getScreen() != null && show.getScreen().getTheater() != null)
+                ? show.getScreen().getTheater().getName()
+                : "CineBook Theater";
+
+        List<String> seatLabels = (booking.getBookingSeats() == null)
+                ? List.of()
+                : booking.getBookingSeats().stream()
+                        .map(bs -> {
+                            ShowSeat ss = bs.getShowSeat();
+                            if (ss != null && ss.getSeat() != null) {
+                                return ss.getSeat().getRowLabel() + ss.getSeat().getSeatNumber();
+                            }
+                            return "";
+                        })
+                        .filter(label -> !label.isEmpty())
+                        .toList();
+
+        return PublicBookingResponse.builder()
+                .id(booking.getId())
+                .status(booking.getStatus())
+                .movieTitle(movieTitle)
+                .showTime(showTime)
+                .theater(theater)
+                .seatLabels(seatLabels)
+                .build();
     }
 }

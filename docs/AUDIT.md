@@ -85,14 +85,14 @@ All versions below are verified directly from source configuration files (`pom.x
 | `MAIL_USER` | `spring.mail.username` | Empty string fallback |
 | `MAIL_PASSWORD` | `spring.mail.password` | Empty string fallback |
 | `CORS_ORIGINS` | `app.cors.allowed-origins` | Defaults to `*` |
-| `FRONTEND_URL` | `app.frontend-url` | Defaults to `https://coruscating-eclair-2724dd.netlify.app/` |
+| `FRONTEND_URL` | `app.frontend-url` | Defaults to `https://rishiraj01.online/` |
 
 ### 2.2 Frontend Environment Variables (`cinebook-frontend`)
 *Sources: `cinebook-frontend/src/services/api.ts`, `cinebook-frontend/.env`*
 
 | Environment Variable Name | Usage in Code | Fallback Behavior |
 |---|---|---|
-| `VITE_API_BASE_URL` | `import.meta.env.VITE_API_BASE_URL` | In dev mode, defaults to empty string `''` (routes through Vite `/api` reverse proxy to `http://localhost:8080`). In production build without proxy, falls back to `https://cinebook-api-6cw7.onrender.com/api`. |
+| `VITE_API_BASE_URL` | `import.meta.env.VITE_API_BASE_URL` | In dev mode, defaults to empty string `''` (routes through Vite `/api` reverse proxy to `http://localhost:8080`). In production build without proxy, falls back to `https://cinebook-movie-booking-platform-rishi-raj.onrender.com/api`. |
 
 ---
 

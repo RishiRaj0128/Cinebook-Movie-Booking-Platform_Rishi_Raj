@@ -4,6 +4,7 @@ import com.cinebook.domain.entity.Booking;
 import com.cinebook.domain.entity.User;
 import com.cinebook.dto.request.CreateBookingRequest;
 import com.cinebook.dto.response.ApiResponse;
+import com.cinebook.dto.response.PublicBookingResponse;
 import com.cinebook.service.BookingService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -41,7 +42,7 @@ public class BookingController {
     }
 
     @GetMapping("/public/{id:^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$}")
-    public ResponseEntity<ApiResponse<Booking>> getPublicBooking(@PathVariable UUID id) {
+    public ResponseEntity<ApiResponse<PublicBookingResponse>> getPublicBooking(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.ok(bookingService.getPublicBooking(id)));
     }
 

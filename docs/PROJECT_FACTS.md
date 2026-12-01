@@ -239,8 +239,8 @@ The following metrics were explicitly checked against the codebase:
 
 | Platform / Target | Status in Repo | Evidence & Configuration Files |
 |---|---|---|
-| **Render (Backend)** | **PRESENT & VERIFIED** | Live API URL `https://cinebook-api-6cw7.onrender.com` referenced in `README.md:4, 12`, `netlify.toml:9`, and `cinebook-frontend/src/services/api.ts:16`. Dockerfile entrypoint tuned specifically for Render 512MB RAM constraints in commit `7c1b0c8`. |
-| **Netlify (Frontend)** | **PRESENT & VERIFIED** | Live URL `https://coruscating-eclair-2724dd.netlify.app/` referenced in `README.md:3, 11`, `application.yml:94`. Build settings and API reverse proxy configured in root `netlify.toml` and `cinebook-frontend/netlify.toml`. |
+| **Render (Backend)** | **PRESENT & VERIFIED** | Live API URL `https://cinebook-movie-booking-platform-rishi-raj.onrender.com` referenced in `README.md:4, 12`, `netlify.toml:9`, `cinebook-frontend/public/_redirects:1`, and `cinebook-frontend/src/services/api.ts:16`. Dockerfile entrypoint tuned specifically for Render 512MB RAM constraints in commit `7c1b0c8`. |
+| **Netlify (Frontend)** | **PRESENT & VERIFIED** | Live URL `https://rishiraj01.online/` referenced in `README.md:3, 11`, `application.yml:94`. Build settings and API reverse proxy configured in root `netlify.toml` and `cinebook-frontend/netlify.toml`. |
 | **Vercel (Frontend)** | **PRESENT & VERIFIED** | Configuration file `cinebook-frontend/vercel.json` provides SPA fallback rewrites. |
 | **Docker / Local** | **PRESENT & VERIFIED** | Multi-stage Dockerfiles in both `cinebook-backend` and `cinebook-frontend`, orchestrated via root `docker-compose.yml`. |
 | **GitHub Container Registry**| **PRESENT & VERIFIED** | `.github/workflows/docker-security.yml` tags and pushes container images to `ghcr.io` on merges to `main`. |
@@ -280,9 +280,8 @@ The following metrics were explicitly checked against the codebase:
 4. **Redis Caching Claim vs Implementation**:
    - `README.md:82` and architecture diagrams present Redis as the operational cache.
    - `application.yml:42` explicitly configures `spring.cache.type: simple` (local in-memory `ConcurrentHashMap`) with comment `# switch to 'redis' when Redis is running`. Redis is not active.
-5. **Render API URL Discrepancy**:
-   - `README.md:4, 12` points to `https://cinebook-api-6cw7.onrender.com`.
-   - `netlify.toml:9` proxies `/api/*` to `https://cinebook-movie-booking-platform-rishi-raj.onrender.com`.
+5. **Render API URL Discrepancy (Historical Note)**:
+   - Previously `README.md:4, 12` pointed to `https://cinebook-api-6cw7.onrender.com`, while `netlify.toml:9` proxied `/api/*` to `https://cinebook-movie-booking-platform-rishi-raj.onrender.com` (unified to `cinebook-movie-booking-platform-rishi-raj.onrender.com`).
 
 ---
 
