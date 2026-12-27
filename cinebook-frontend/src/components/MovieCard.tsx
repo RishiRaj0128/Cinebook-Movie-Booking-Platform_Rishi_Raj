@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Star, Clock, Ticket, Play } from 'lucide-react';
 import { Movie } from '../types';
+import { BorderBeam } from '@/components/ui/border-beam';
 
 interface MovieCardProps {
   movie: Movie;
@@ -13,9 +14,26 @@ export const MovieCard: React.FC<MovieCardProps> = ({
   onSelect,
   onPlayTrailer,
 }) => {
+  const [hovered, setHovered] = useState(false);
+
   return (
-    <div className="movie-card" onClick={() => onSelect(movie)}>
-      <div className="movie-poster-wrap">
+    <div
+      className="movie-card group relative overflow-hidden border border-white/10 bg-gradient-to-b from-slate-900/90 to-[#090b12]/95 shadow-[0_12px_28px_rgba(0,0,0,0.45)] transition-transform duration-200 ease-out hover:-translate-y-1.5 hover:border-red-500/45 hover:shadow-[0_18px_36px_rgba(229,9,20,0.18)]"
+      onClick={() => onSelect(movie)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      {hovered && (
+        <BorderBeam
+          size={110}
+          duration={4}
+          borderWidth={1.5}
+          colorFrom="#e50914"
+          colorTo="#f59e0b"
+        />
+      )}
+
+      <div className="movie-poster-wrap block w-full">
         <img
           src={
             movie.posterUrl ||
@@ -24,62 +42,51 @@ export const MovieCard: React.FC<MovieCardProps> = ({
           alt={movie.title}
           loading="lazy"
         />
-        {movie.rating && (
+        {movie.language && (
+          <span className="absolute left-2.5 top-2.5 rounded-full border border-white/15 bg-black/75 px-2.5 py-0.5 text-[11px] font-bold text-slate-200 backdrop-blur-md">
+            {movie.language}
+          </span>
+        )}
+        {movie.rating ? (
           <div className="rating-badge">
-            <Star size={14} fill="#f59e0b" color="#f59e0b" />
+            <Star size={13} fill="#f59e0b" color="#f59e0b" />
             {movie.rating.toFixed(1)}
           </div>
-        )}
+        ) : null}
       </div>
-      <div className="movie-info">
-        <h3 className="movie-title">{movie.title}</h3>
+
+      <div className="movie-info relative z-10">
+        <h3 className="movie-title text-white">{movie.title}</h3>
         <div className="movie-meta">
-          <span>{movie.genre}</span>
+          <span className="truncate">{movie.genre}</span>
           <span>•</span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+          <span className="flex shrink-0 items-center gap-1">
             <Clock size={12} /> {movie.durationMinutes}m
           </span>
         </div>
-        <div style={{ display: 'flex', gap: 6, marginTop: '0.75rem' }}>
+
+        <div className="mt-3 flex gap-1.5">
           {onPlayTrailer && (
             <button
               type="button"
-              className="btn btn-secondary"
+              className="btn btn-secondary flex-1 rounded-lg px-2 py-2 text-xs"
               onClick={(e) => {
                 e.stopPropagation();
                 onPlayTrailer(movie);
               }}
-              style={{
-                flex: 1,
-                padding: '8px 6px',
-                fontSize: '0.75rem',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 4,
-              }}
             >
-              <Play size={13} fill="#ffffff" /> Trailer
+              <Play size={12} fill="#ffffff" /> Trailer
             </button>
           )}
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-primary flex-[1.4] rounded-lg px-2.5 py-2 text-xs font-bold"
             onClick={(e) => {
               e.stopPropagation();
               onSelect(movie);
             }}
-            style={{
-              flex: 1.4,
-              padding: '8px 8px',
-              fontSize: '0.75rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 4,
-            }}
           >
-            <Ticket size={13} /> Book
+            <Ticket size={13} /> Book 3D
           </button>
         </div>
       </div>

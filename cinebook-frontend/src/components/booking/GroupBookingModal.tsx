@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { GroupBookingSession, Booking } from '../../types';
 import { useAuth } from '../../context/AuthContext';
+import { api } from '../../services/api';
 
 interface GroupBookingModalProps {
   session: GroupBookingSession;
@@ -32,6 +33,7 @@ export const GroupBookingModal: React.FC<GroupBookingModalProps> = ({
   const [payerName, setPayerName] = useState(user?.fullName || '');
   const [payerEmail, setPayerEmail] = useState(user?.email || '');
   const [paying, setPaying] = useState(false);
+  const [formError, setFormError] = useState('');
   const [secondsRemaining, setSecondsRemaining] = useState<number>(() => {
     return Math.max(0, Math.floor((session.expiresAt - Date.now()) / 1000));
   });
@@ -64,21 +66,21 @@ export const GroupBookingModal: React.FC<GroupBookingModalProps> = ({
     window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank');
   };
 
-  const handlePaySeatShare = async (seatId: string) => {
+  const handlePaySeatShare = async (seatId: string | 'ALL_REMAINING') => {
     if (!payerEmail.trim()) {
-      alert('Please enter your email to receive ticket pass & receipt.');
+      setFormError('Please enter your email to claim and pay for this seat share.');
       return;
     }
 
+    setFormError('');
     setPaying(true);
     setTimeout(() => {
-      // Simulate successful payment of friend's seat share
       const updatedSeats = session.seats.map((s) => {
-        if (s.seatId === seatId) {
+        if ((seatId === 'ALL_REMAINING' && !s.isPaid) || s.seatId === seatId) {
           return {
             ...s,
-            claimedBy: payerName || 'Friend',
-            claimedEmail: payerEmail,
+            claimedBy: payerName.trim() || 'Group Member',
+            claimedEmail: payerEmail.trim(),
             isPaid: true,
             paidAt: new Date().toISOString(),
           };
@@ -93,24 +95,31 @@ export const GroupBookingModal: React.FC<GroupBookingModalProps> = ({
         status: allPaid ? 'CONFIRMED' : 'PENDING',
       };
 
+      try {
+        localStorage.setItem(
+          `cinebook_group_${session.groupId}`,
+          JSON.stringify(updatedSession)
+        );
+      } catch {}
+
       onUpdateSession(updatedSession);
       setPaying(false);
       setSelectedSeatForPay(null);
 
-      // If all seats paid, complete group booking
+      // If all seats paid, complete group booking and persist to My Tickets
       if (allPaid) {
-        const fakeBooking: Booking = {
-          id: `grp-book-${session.groupId.substring(0, 8)}`,
+        const finalizedBooking: Booking = {
+          id: `grp-book-${session.groupId}`,
           user: {
             id: user?.id || 'grp-org',
-            email: session.organizerEmail,
-            fullName: session.organizerName,
+            email: session.organizerEmail || payerEmail.trim(),
+            fullName: session.organizerName || payerName.trim() || 'Group Organizer',
             role: 'CUSTOMER',
           },
           show: session.show,
           status: 'CONFIRMED',
           totalAmount: session.seats.reduce((acc, s) => acc + s.pricePaise, 0),
-          bookingSeats: session.seats.map((s) => ({
+          bookingSeats: updatedSeats.map((s) => ({
             id: `bs-${s.seatId}`,
             showSeat: {
               id: s.seatId,
@@ -127,9 +136,10 @@ export const GroupBookingModal: React.FC<GroupBookingModalProps> = ({
           })),
           createdAt: new Date().toISOString(),
         };
-        onCompleteBooking(fakeBooking);
+        api.saveLocalBooking(finalizedBooking);
+        onCompleteBooking(finalizedBooking);
       }
-    }, 1000);
+    }, 450);
   };
 
   const formatTimer = (secs: number) => {
@@ -139,16 +149,21 @@ export const GroupBookingModal: React.FC<GroupBookingModalProps> = ({
   };
 
   const paidCount = session.seats.filter((s) => s.isPaid).length;
+  const remainingUnpaidPaise = session.seats
+    .filter((s) => !s.isPaid)
+    .reduce((sum, s) => sum + s.pricePaise, 0);
   const isExpired = secondsRemaining <= 0;
 
   return (
-    <div className="modal-backdrop">
+    <div className="modal-overlay" style={{ zIndex: 250 }} onClick={onClose}>
       <div
-        className="modal-container"
+        className="modal-content"
+        onClick={(e) => e.stopPropagation()}
         style={{
           maxWidth: '640px',
           width: '95%',
           maxHeight: '90vh',
+          padding: 0,
           display: 'flex',
           flexDirection: 'column',
           background: 'linear-gradient(135deg, #0f172a 0%, #030712 100%)',
@@ -418,6 +433,11 @@ export const GroupBookingModal: React.FC<GroupBookingModalProps> = ({
               <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#93c5fd', marginBottom: 8 }}>
                 Claim & Pay for Seat {session.seats.find((s) => s.seatId === selectedSeatForPay)?.seatLabel}
               </div>
+              {formError && (
+                <div className="mb-2 rounded-lg border border-red-500/40 bg-red-500/15 px-3 py-1.5 text-xs text-red-300">
+                  {formError}
+                </div>
+              )}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
                 <input
                   type="text"
@@ -499,20 +519,43 @@ export const GroupBookingModal: React.FC<GroupBookingModalProps> = ({
             <ShieldCheck size={16} color="#10b981" />
             Zero-penalty dropout: Unpaid seats release automatically when timer ends.
           </div>
-          <button
-            onClick={onClose}
-            style={{
-              background: 'rgba(255,255,255,0.08)',
-              border: 'none',
-              color: '#d1d5db',
-              padding: '8px 16px',
-              borderRadius: '10px',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
-          >
-            Close
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {remainingUnpaidPaise > 0 && !isExpired && (
+              <button
+                type="button"
+                onClick={() => handlePaySeatShare('ALL_REMAINING')}
+                disabled={paying}
+                style={{
+                  background: 'linear-gradient(135deg, #10b981, #059669)',
+                  border: 'none',
+                  color: '#fff',
+                  padding: '8px 14px',
+                  borderRadius: '10px',
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  cursor: paying ? 'not-allowed' : 'pointer',
+                }}
+              >
+                {paying
+                  ? 'Settling...'
+                  : `Settle Remaining (₹${(remainingUnpaidPaise / 100).toFixed(0)})`}
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              style={{
+                background: 'rgba(255,255,255,0.08)',
+                border: 'none',
+                color: '#d1d5db',
+                padding: '8px 16px',
+                borderRadius: '10px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Close
+            </button>
+          </div>
         </div>
       </div>
     </div>

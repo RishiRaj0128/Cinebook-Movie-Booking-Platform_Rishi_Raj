@@ -9,7 +9,7 @@ from app.database.models import ChatSession, ChatMessage
 from app.schemas.chat import (
     ChatMessageRequest, ChatMessageResponse, ChatSessionSummary, ToolExecutionInfo
 )
-from app.core.security import get_current_user, AuthenticatedUser
+from app.core.security import get_current_user, get_optional_user, AuthenticatedUser
 from app.agents.graph import CineBookAgent
 from app.core.logging import logger
 
@@ -19,16 +19,17 @@ router = APIRouter(prefix="/chat", tags=["Agentic Conversation"])
 def send_chat_message(
     request: ChatMessageRequest,
     db: Session = Depends(get_db),
-    user: AuthenticatedUser = Depends(get_current_user)
+    user: Optional[AuthenticatedUser] = Depends(get_optional_user)
 ):
     """
     Main conversational agent endpoint powered by LangGraph & Groq LLM.
-    Enforces user session ownership at the database level.
+    Supports both authenticated users (persisting session history) and guests.
     """
-    # 1. Resolve or create chat session
-    session_id = request.session_id
-    if session_id:
-        # Verify session ownership
+    session_id = request.session_id or uuid.uuid4()
+    chat_history = []
+    session = None
+
+    if user is not None:
         session = db.query(ChatSession).filter(
             ChatSession.id == session_id,
             ChatSession.user_id == user.user_id
@@ -44,65 +45,49 @@ def send_chat_message(
             )
             db.add(session)
             db.commit()
-    else:
-        session_id = uuid.uuid4()
-        session = ChatSession(
-            id=session_id,
+
+        user_msg = ChatMessage(
+            id=uuid.uuid4(),
+            session_id=session_id,
             user_id=user.user_id,
-            session_title=request.message[:40] + "...",
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc)
+            role="user",
+            content=request.message,
+            created_at=datetime.now(timezone.utc)
         )
-        db.add(session)
+        db.add(user_msg)
         db.commit()
 
-    # 2. Persist user message
-    user_msg_id = uuid.uuid4()
-    user_msg = ChatMessage(
-        id=user_msg_id,
-        session_id=session_id,
-        user_id=user.user_id,
-        role="user",
-        content=request.message,
-        created_at=datetime.now(timezone.utc)
-    )
-    db.add(user_msg)
-    db.commit()
+        history_rows = db.query(ChatMessage).filter(
+            ChatMessage.session_id == session_id
+        ).order_by(ChatMessage.created_at.asc()).limit(10).all()
 
-    # 3. Retrieve short-term history for context
-    history_rows = db.query(ChatMessage).filter(
-        ChatMessage.session_id == session_id
-    ).order_by(ChatMessage.created_at.asc()).limit(10).all()
+        chat_history = [
+            {"role": row.role, "content": row.content}
+            for row in history_rows if row.role in ["user", "assistant"]
+        ]
 
-    chat_history = [
-        {"role": row.role, "content": row.content}
-        for row in history_rows if row.role in ["user", "assistant"]
-    ]
-
-    # 4. Execute Agentic Reasoning Loop
+    # Execute Agentic Reasoning Loop
     agent_result = CineBookAgent.run(
         user_message=request.message,
         db=db,
-        user_id=user.user_id,
+        user_id=user.user_id if user else None,
         session_id=session_id,
         chat_history=chat_history
     )
 
-    # 5. Persist assistant reply
     assistant_msg_id = uuid.uuid4()
-    assistant_msg = ChatMessage(
-        id=assistant_msg_id,
-        session_id=session_id,
-        user_id=user.user_id,
-        role="assistant",
-        content=agent_result["response"],
-        created_at=datetime.now(timezone.utc)
-    )
-    db.add(assistant_msg)
-
-    # Update session timestamp
-    session.updated_at = datetime.now(timezone.utc)
-    db.commit()
+    if user is not None and session is not None:
+        assistant_msg = ChatMessage(
+            id=assistant_msg_id,
+            session_id=session_id,
+            user_id=user.user_id,
+            role="assistant",
+            content=agent_result["response"],
+            created_at=datetime.now(timezone.utc)
+        )
+        db.add(assistant_msg)
+        session.updated_at = datetime.now(timezone.utc)
+        db.commit()
 
     tool_info = [
         ToolExecutionInfo(

@@ -65,51 +65,57 @@ class RetrievalService:
         if not query_text:
             return []
 
-        # 1. Vector Search Candidates
+        # 1. Vector Search Candidates (only query embeddings if table has indexed rows)
         vector_candidates = []
         try:
-            query_vector = EmbeddingService.embed_text(query_text)
-            vector_str = "[" + ",".join(str(x) for x in query_vector) + "]"
+            has_embeddings = db.execute(text("SELECT 1 FROM movie_embeddings LIMIT 1")).first() is not None
+            if has_embeddings:
+                query_vector = EmbeddingService.embed_text(query_text)
+                vector_str = "[" + ",".join(str(x) for x in query_vector) + "]"
 
-            # Cosine distance query with pgvector (<=>)
-            vector_sql = """
-                SELECT m.id, m.title, m.description, m.genre, m.language,
-                       m.rating, m.poster_url, m.release_date,
-                       1 - (me.embedding <=> :vector_str::vector) AS similarity
-                FROM movies m
-                JOIN movie_embeddings me ON m.id = me.movie_id
-                WHERE m.is_active = true
-            """
-            params: Dict[str, Any] = {"vector_str": vector_str, "fetch_limit": limit * 2}
+                # Cosine distance query with pgvector (<=>)
+                vector_sql = """
+                    SELECT m.id, m.title, m.description, m.genre, m.language,
+                           m.rating, m.poster_url, m.release_date,
+                           1 - (me.embedding <=> CAST(:vector_str AS vector)) AS similarity
+                    FROM movies m
+                    JOIN movie_embeddings me ON m.id = me.movie_id
+                    WHERE m.is_active = true
+                """
+                params: Dict[str, Any] = {"vector_str": vector_str, "fetch_limit": limit * 2}
 
-            if genre:
-                vector_sql += " AND m.genre ILIKE :genre"
-                params["genre"] = f"%{genre}%"
-            if language:
-                vector_sql += " AND LOWER(m.language) = LOWER(:language)"
-                params["language"] = language
-            if min_rating is not None:
-                vector_sql += " AND m.rating >= :min_rating"
-                params["min_rating"] = min_rating
+                if genre:
+                    vector_sql += " AND m.genre ILIKE :genre"
+                    params["genre"] = f"%{genre}%"
+                if language:
+                    vector_sql += " AND LOWER(m.language) = LOWER(:language)"
+                    params["language"] = language
+                if min_rating is not None:
+                    vector_sql += " AND m.rating >= :min_rating"
+                    params["min_rating"] = min_rating
 
-            vector_sql += " ORDER BY me.embedding <=> :vector_str::vector LIMIT :fetch_limit"
+                vector_sql += " ORDER BY me.embedding <=> CAST(:vector_str AS vector) LIMIT :fetch_limit"
 
-            rows = db.execute(text(vector_sql), params).fetchall()
-            for r in rows:
-                vector_candidates.append({
-                    "id": r.id,
-                    "title": r.title,
-                    "description": r.description,
-                    "genre": r.genre,
-                    "language": r.language,
-                    "rating": float(r.rating) if r.rating else None,
-                    "poster_url": r.poster_url,
-                    "release_date": str(r.release_date),
-                    "score": float(r.similarity),
-                    "retrieval_method": "vector"
-                })
+                rows = db.execute(text(vector_sql), params).fetchall()
+                for r in rows:
+                    vector_candidates.append({
+                        "id": r.id,
+                        "title": r.title,
+                        "description": r.description,
+                        "genre": r.genre,
+                        "language": r.language,
+                        "rating": float(r.rating) if r.rating else None,
+                        "poster_url": r.poster_url,
+                        "release_date": str(r.release_date),
+                        "score": float(r.similarity),
+                        "retrieval_method": "vector"
+                    })
         except Exception as e:
             logger.warning(f"Vector search execution failed (falling back to lexical): {str(e)}")
+            try:
+                db.rollback()
+            except Exception:
+                pass
 
         # If not hybrid, return vector results directly
         if not hybrid:
@@ -155,6 +161,40 @@ class RetrievalService:
             fts_sql += " ORDER BY rank DESC LIMIT :fetch_limit"
 
             fts_rows = db.execute(text(fts_sql), fts_params).fetchall()
+            if not fts_rows:
+                # Tokenized ILIKE fallback for natural language queries like "mind-bending sci-fi movies"
+                stop_words = {"find", "show", "movie", "movies", "film", "films", "me", "the", "best", "good", "top", "with", "for", "and"}
+                tokens = [
+                    tok for tok in query_text.lower().replace("-", " ").split()
+                    if len(tok) >= 3 and tok not in stop_words
+                ]
+                # Map shorthand like "sci" / "scifi" -> "science"
+                expanded = []
+                for tok in tokens:
+                    if tok in ("sci", "scifi"):
+                        expanded.append("science")
+                    else:
+                        expanded.append(tok)
+                if expanded:
+                    or_clauses = []
+                    ilike_params: Dict[str, Any] = {"fetch_limit": limit * 2}
+                    for idx, tok in enumerate(expanded[:4]):
+                        key = f"tok_{idx}"
+                        or_clauses.append(
+                            f"(m.title ILIKE :{key} OR COALESCE(m.genre, '') ILIKE :{key} OR COALESCE(m.description, '') ILIKE :{key})"
+                        )
+                        ilike_params[key] = f"%{tok}%"
+                    ilike_sql = f"""
+                        SELECT m.id, m.title, m.description, m.genre, m.language,
+                               m.rating, m.poster_url, m.release_date,
+                               0.5 AS rank
+                        FROM movies m
+                        WHERE m.is_active = true AND ({' OR '.join(or_clauses)})
+                        ORDER BY m.rating DESC NULLS LAST, m.release_date DESC NULLS LAST
+                        LIMIT :fetch_limit
+                    """
+                    fts_rows = db.execute(text(ilike_sql), ilike_params).fetchall()
+
             for r in fts_rows:
                 fts_candidates.append({
                     "id": r.id,
@@ -170,6 +210,10 @@ class RetrievalService:
                 })
         except Exception as e:
             logger.warning(f"Full-text search execution failed: {str(e)}")
+            try:
+                db.rollback()
+            except Exception:
+                pass
 
         # 3. Reciprocal Rank Fusion
         fused = cls.reciprocal_rank_fusion(vector_candidates, fts_candidates)

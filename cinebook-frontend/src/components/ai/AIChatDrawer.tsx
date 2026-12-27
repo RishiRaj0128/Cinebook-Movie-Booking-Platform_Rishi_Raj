@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Send, Sparkles, Trash2, Bot } from 'lucide-react';
+import { X, Send, Sparkles, Trash2 } from 'lucide-react';
 import { AiChatMessage } from '../../types';
 import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { ChatMessageItem } from './ChatMessage';
+import SiriOrb from '@/components/smoothui/siri-orb';
+import { BorderBeam } from '@/components/ui/border-beam';
 
 interface AIChatDrawerProps {
   isOpen: boolean;
@@ -133,6 +135,7 @@ export const AIChatDrawer: React.FC<AIChatDrawerProps> = ({
       onClick={onClose}
     >
       <div
+        className="relative"
         style={{
           width: '100%',
           maxWidth: '460px',
@@ -145,6 +148,7 @@ export const AIChatDrawer: React.FC<AIChatDrawerProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
       >
+        <BorderBeam size={160} duration={10} borderWidth={1} colorFrom="#e50914" colorTo="#38bdf8" />
         {/* Header */}
         <div
           style={{
@@ -157,21 +161,11 @@ export const AIChatDrawer: React.FC<AIChatDrawerProps> = ({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: '50%',
-                background: 'linear-gradient(135deg, #e50914, #ff5722)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#fff',
-                boxShadow: '0 0 12px rgba(229, 9, 20, 0.4)',
-              }}
-            >
-              <Bot size={20} />
-            </div>
+            <SiriOrb
+              size="38px"
+              state={isLoading ? 'thinking' : 'idle'}
+              colors={{ c1: '#e50914', c2: '#f59e0b', c3: '#38bdf8', c4: '#ec4899' }}
+            />
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#f3f4f6' }}>

@@ -21,6 +21,7 @@ import com.cinebook.domain.repository.ShowRepository;
 import com.cinebook.domain.repository.ShowSeatRepository;
 import com.cinebook.domain.repository.TheaterRepository;
 import com.cinebook.domain.repository.UserRepository;
+import com.cinebook.service.RecommendationService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.DisplayName;
@@ -77,6 +78,9 @@ class SecurityAndValidationRegressionTests {
 
     @Autowired
     private BookingRepository bookingRepository;
+
+    @Autowired
+    private RecommendationService recommendationService;
 
     @Test
     @DisplayName("Booking JSON serialization must never include User.password")
@@ -197,5 +201,18 @@ class SecurityAndValidationRegressionTests {
         assertFalse(body.contains("private.owner.secret@example.com"), "Owner email must not appear");
         assertFalse(body.contains("9876501234"), "Owner phone must not appear");
         assertFalse(body.contains("Private Owner"), "Owner fullName must not appear");
+    }
+
+    @Test
+    @DisplayName("AI RecommendationService strictly rejects off-topic prompts outside CineBook/movies")
+    void aiRecommendationRejectsOffTopicPrompts() {
+        assertFalse(recommendationService.isRelevantToCineBook("Write a Python quicksort script"));
+        assertFalse(recommendationService.isRelevantToCineBook("Who is the president of USA?"));
+        String response = recommendationService.recommendMovies("Write a Python quicksort script");
+        assertTrue(response.contains("CineBook AI") && response.contains("cannot answer"),
+                "Off-topic prompt must return strict CineBook domain refusal");
+
+        assertTrue(recommendationService.isRelevantToCineBook("Recommend Hindi action movies"));
+        assertTrue(recommendationService.isRelevantToCineBook("How does Fair Exchange ticket resale work?"));
     }
 }

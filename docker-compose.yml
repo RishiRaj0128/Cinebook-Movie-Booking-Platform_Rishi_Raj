@@ -45,16 +45,22 @@ services:
       dockerfile: Dockerfile
     container_name: cinebook-backend
     environment:
+      SPRING_PROFILES_ACTIVE: postgres
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/cinebook
+      DB_USER: postgres
+      DB_PASSWORD: postgres
       AI_SERVICE_URL: http://ai-service:8000
       AI_INTERNAL_API_KEY: ${AI_INTERNAL_API_KEY:-cinebook-internal-secret-key-change-in-production}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      FRONTEND_URL: http://localhost:3000/
     depends_on:
       postgres:
         condition: service_healthy
       ai-service:
         condition: service_started
     ports:
-      - "8080:8080"
+      - "${BACKEND_PORT:-8080}:8080"
     networks:
       - cinebook-network
 

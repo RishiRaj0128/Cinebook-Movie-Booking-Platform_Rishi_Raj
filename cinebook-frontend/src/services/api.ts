@@ -482,4 +482,12 @@ export const api = {
     });
     return handleResponse<Movie>(res);
   },
+
+  async syncTmdbMovies(pages: number = 2): Promise<{ message?: string }> {
+    const res = await fetch(`${API_BASE}/tmdb/sync?pages=${pages}`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    return handleResponse<{ message?: string }>(res);
+  },
 };

@@ -1,6 +1,9 @@
 import React from 'react';
-import { Film, User, LogOut, Ticket, MapPin, PlusCircle, Repeat, Sparkles } from 'lucide-react';
+import { Film, User, LogOut, Ticket, MapPin, PlusCircle, Repeat } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import SiriOrb from '@/components/smoothui/siri-orb';
+import { ShimmerButton } from '@/components/ui/shimmer-button';
+import { Shine } from '@/components/animate-ui/primitives/effects/shine';
 
 interface NavbarProps {
   selectedCity: string;
@@ -26,43 +29,32 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { user, logout, isAdmin } = useAuth();
 
   return (
-    <header className="navbar">
-      <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
-        <a href="/" className="brand-logo">
-          <Film className="w-7 h-7 text-red-600" color="#e50914" size={28} />
-          Cine<span>Book</span>
-        </a>
+    <header className="navbar shadow-[0_12px_40px_rgba(0,0,0,0.45)]">
+      <div className="flex flex-wrap items-center gap-4">
+        <Shine enableOnHover loop className="rounded-xl">
+          <a href="/" className="brand-logo px-1">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#e50914] to-[#99050c] shadow-[0_0_20px_rgba(229,9,20,0.55)]">
+              <Film color="#ffffff" size={20} />
+            </div>
+            <span className="text-white">
+              Cine<span className="text-[#e50914]">Book</span>
+            </span>
+            <span className="ml-1 rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
+              3D
+            </span>
+          </a>
+        </Shine>
 
         {/* Global City Selector */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            background: 'rgba(255,255,255,0.06)',
-            padding: '4px 12px',
-            borderRadius: 20,
-            border: '1px solid rgba(255,255,255,0.1)',
-          }}
-        >
+        <div className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 backdrop-blur-md transition hover:border-white/25">
           <MapPin size={15} color="#e50914" />
           <select
             value={selectedCity}
             onChange={(e) => onSelectCity(e.target.value)}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: '#f3f4f6',
-              fontSize: '0.875rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              outline: 'none',
-            }}
+            aria-label="Select City"
+            className="cursor-pointer border-none bg-transparent text-sm font-semibold text-slate-100 outline-none"
           >
-            <option
-              value="All"
-              style={{ background: '#111827', color: '#fff' }}
-            >
+            <option value="All" className="bg-[#0f172a] text-white">
               All Cities
             </option>
             {Array.from(
@@ -90,11 +82,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             )
               .sort()
               .map((city) => (
-                <option
-                  key={city}
-                  value={city}
-                  style={{ background: '#111827', color: '#fff' }}
-                >
+                <option key={city} value={city} className="bg-[#0f172a] text-white">
                   {city}
                 </option>
               ))}
@@ -102,101 +90,83 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+      <div className="flex flex-wrap items-center gap-2.5">
         {onOpenAiChat && (
           <button
-            className="btn btn-secondary"
+            type="button"
             onClick={onOpenAiChat}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              borderColor: 'rgba(229, 9, 20, 0.4)',
-              color: '#f87171',
-              background: 'rgba(229, 9, 20, 0.08)',
-            }}
+            className="group relative flex items-center gap-2 rounded-full border border-red-500/40 bg-red-500/10 px-3.5 py-1.5 text-sm font-semibold text-red-200 transition hover:border-red-400 hover:bg-red-500/20"
           >
-            <Sparkles size={15} color="#e50914" /> AI Concierge
-            <span
-              style={{
-                background: '#e50914',
-                color: '#fff',
-                fontSize: '0.65rem',
-                fontWeight: 800,
-                padding: '1px 6px',
-                borderRadius: 10,
-              }}
-            >
+            <SiriOrb
+              size="20px"
+              colors={{ c1: '#e50914', c2: '#f59e0b', c3: '#38bdf8', c4: '#ec4899' }}
+            />
+            <span>AI Concierge</span>
+            <span className="rounded-full bg-[#e50914] px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-white">
               Agent
             </span>
           </button>
         )}
 
-        <button
-          className="btn btn-secondary"
-          onClick={onOpenFairExchange}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            borderColor: 'rgba(16, 185, 129, 0.4)',
-            color: '#34d399',
-          }}
-        >
-          <Repeat size={15} /> Fair Exchange
-          <span
-            style={{
-              background: '#10b981',
-              color: '#064e3b',
-              fontSize: '0.65rem',
-              fontWeight: 800,
-              padding: '1px 6px',
-              borderRadius: 10,
-            }}
+        <Shine enableOnHover className="rounded-full">
+          <button
+            type="button"
+            onClick={onOpenFairExchange}
+            className="flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-1.5 text-sm font-semibold text-emerald-300 transition hover:border-emerald-400 hover:bg-emerald-500/20"
           >
-            Live
-          </span>
-        </button>
+            <Repeat size={14} />
+            <span>Fair Exchange</span>
+            <span className="rounded-full bg-emerald-400 px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-emerald-950">
+              Live
+            </span>
+          </button>
+        </Shine>
 
         {isAdmin && (
-          <button className="btn btn-secondary" onClick={onOpenAdmin}>
-            <PlusCircle size={16} /> Admin Panel
+          <button
+            type="button"
+            className="btn btn-secondary rounded-full py-1.5 text-sm"
+            onClick={onOpenAdmin}
+          >
+            <PlusCircle size={15} /> Admin Panel
           </button>
         )}
 
         {user ? (
           <>
-            <button className="btn btn-secondary" onClick={onOpenBookings}>
-              <Ticket size={16} /> My Tickets
-            </button>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                background: 'rgba(255,255,255,0.05)',
-                padding: '6px 12px',
-                borderRadius: '20px',
-              }}
+            <button
+              type="button"
+              className="btn btn-secondary rounded-full py-1.5 text-sm"
+              onClick={onOpenBookings}
             >
-              <User size={16} color="#e50914" />
-              <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>
+              <Ticket size={15} /> My Tickets
+            </button>
+            <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5">
+              <User size={15} color="#e50914" />
+              <span className="text-sm font-semibold text-slate-100">
                 {user.fullName || user.email}
               </span>
             </div>
             <button
-              className="btn btn-secondary"
-              style={{ padding: '8px' }}
+              type="button"
+              className="btn btn-secondary rounded-full p-2"
               onClick={logout}
               title="Logout"
+              aria-label="Logout"
             >
-              <LogOut size={16} />
+              <LogOut size={15} />
             </button>
           </>
         ) : (
-          <button className="btn btn-primary" onClick={onOpenAuth}>
+          <ShimmerButton
+            onClick={onOpenAuth}
+            shimmerColor="#fca5a5"
+            background="linear-gradient(135deg, #e50914, #b90710)"
+            borderRadius="9999px"
+            className="px-5 py-2 text-sm font-bold shadow-[0_6px_22px_rgba(229,9,20,0.45)]"
+          >
             Sign In
-          </button>
+          </ShimmerButton>
         )}
       </div>
     </header>
