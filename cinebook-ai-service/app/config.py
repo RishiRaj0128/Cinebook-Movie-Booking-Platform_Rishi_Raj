@@ -23,6 +23,7 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "https://rishiraj01.online",
         "https://www.rishiraj01.online",
+        "https://cinebook.rishiraj01.online",
     ]
 
     # Service Security
