@@ -22,6 +22,7 @@ import { GroupBookingModal } from './booking/GroupBookingModal';
 import { Auditorium3DCanvas } from './three/Auditorium3DCanvas';
 import { BorderBeam } from '@/components/ui/border-beam';
 import ParticleButton from '@/components/kokonutui/particle-button';
+import { generateSecureCode } from '@/lib/utils';
 import {
   Tabs,
   TabsList,
@@ -157,7 +158,7 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
     }
     const groupId =
       'GRP-' +
-      Math.random().toString(36).substring(2, 6).toUpperCase() +
+      generateSecureCode(4) +
       '-' +
       Date.now().toString(36).substring(4, 8).toUpperCase();
 
@@ -229,7 +230,7 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
 
       // Ready booking object for Payment Gateway
       const bookingForPayment: Booking = booking || {
-        id: `BK-${Math.random().toString(36).substring(2, 7).toUpperCase()}-${Date.now().toString().slice(-4)}`,
+        id: `BK-${generateSecureCode(5)}-${Date.now().toString().slice(-4)}`,
         user: user || {
           id: 'guest-' + Date.now(),
           email: guestEmail.trim() || 'guest.customer@cinebook.com',

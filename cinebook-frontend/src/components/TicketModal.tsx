@@ -19,6 +19,7 @@ import { motion } from 'motion/react';
 import confetti from 'canvas-confetti';
 import { BorderBeam } from '@/components/ui/border-beam';
 import { Shine } from '@/components/animate-ui/primitives/effects/shine';
+import { generateSecureCode, sanitizePosterUrl } from '@/lib/utils';
 
 interface TicketModalProps {
   booking: Booking;
@@ -83,7 +84,7 @@ export const TicketModal: React.FC<TicketModalProps> = ({
 
   // Helper to generate dynamic short-lived security token
   const generateNewToken = () => {
-    const randPart = Math.random().toString(36).substring(2, 7).toUpperCase();
+    const randPart = generateSecureCode(5);
     const tsPart = Date.now().toString(36).substring(3).toUpperCase();
     return `PASS-${randPart}-${tsPart}`;
   };
@@ -297,10 +298,7 @@ export const TicketModal: React.FC<TicketModalProps> = ({
 
     const poster = doc.createElement('img');
     poster.className = 'poster-img';
-    const safePosterUrl = movie?.posterUrl && (movie.posterUrl.startsWith('https://') || movie.posterUrl.startsWith('http://'))
-      ? movie.posterUrl
-      : 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500&q=80';
-    poster.src = safePosterUrl;
+    poster.src = sanitizePosterUrl(movie?.posterUrl);
     poster.alt = movie?.title || 'Movie Poster';
     movieGrid.appendChild(poster);
 
@@ -595,10 +593,7 @@ export const TicketModal: React.FC<TicketModalProps> = ({
           >
             {/* Poster */}
             <img
-              src={
-                movie?.posterUrl ||
-                'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500&q=80'
-              }
+              src={sanitizePosterUrl(movie?.posterUrl)}
               alt={movie?.title}
               style={{
                 width: 120,
