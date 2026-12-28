@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -21,13 +22,15 @@ public interface MovieRepository extends JpaRepository<Movie, UUID> {
     @Query("""
         SELECT DISTINCT m FROM Movie m
         WHERE m.isActive = true
+          AND m.releaseDate <= :today
           AND (:genre IS NULL OR :genre = '' OR LOWER(m.genre) LIKE LOWER(CONCAT('%', :genre, '%')))
           AND (:language IS NULL OR :language = '' OR LOWER(m.language) = LOWER(:language))
         ORDER BY m.releaseDate DESC
         """)
     List<Movie> findByFilters(
         @Param("genre")    String genre,
-        @Param("language") String language
+        @Param("language") String language,
+        @Param("today")    LocalDate today
     );
 
     @Query("SELECT DISTINCT m.genre FROM Movie m WHERE m.isActive = true ORDER BY m.genre")

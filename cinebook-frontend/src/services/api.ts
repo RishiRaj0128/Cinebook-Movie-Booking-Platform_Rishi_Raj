@@ -28,6 +28,11 @@ function setBackendStatus(next: BackendStatus) {
   statusListeners.forEach((cb) => cb(next));
 }
 
+function filterReleasedMovies(list: Movie[]): Movie[] {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  return list.filter((m) => !m.releaseDate || m.releaseDate <= todayIso);
+}
+
 function isTestMode(): boolean {
   return typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test';
 }
@@ -164,7 +169,7 @@ export const api = {
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
-      const data = await handleResponse<Movie[]>(res);
+      const data = filterReleasedMovies(await handleResponse<Movie[]>(res));
       if (data && data.length > 0) {
         setBackendStatus('ready');
         try {
@@ -181,7 +186,7 @@ export const api = {
     try {
       const cached = localStorage.getItem('cinebook_cached_movies');
       if (cached) {
-        let list: Movie[] = JSON.parse(cached);
+        let list: Movie[] = filterReleasedMovies(JSON.parse(cached));
         if (genre)
           list = list.filter((m) =>
             m.genre.toLowerCase().includes(genre.toLowerCase())
@@ -218,7 +223,7 @@ export const api = {
     setBackendStatus('waking');
     try {
       const res = await fetchWithColdStartRetry(`${API_BASE}/movies?${params.toString()}`, {}, 65000, 2);
-      const data = await handleResponse<Movie[]>(res);
+      const data = filterReleasedMovies(await handleResponse<Movie[]>(res));
       if (data && data.length > 0) {
         lastCatalogFromFallback = false;
         setBackendStatus('ready');

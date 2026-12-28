@@ -51,7 +51,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       )
       .join(', ') || 'Seats';
 
-  const confirmAndFinalize = async (txnId: string) => {
+  const confirmAndFinalize = async (txnId: string, orderIdOverride?: string) => {
     setPaymentSuccess(true);
     setProcessing(false);
     setShowRazorpaySandbox(false);
@@ -59,12 +59,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     try {
       await api.verifyPayment({
         bookingId: booking.id,
-        razorpayOrderId: 'order_' + Date.now(),
+        razorpayOrderId: orderIdOverride || 'order_' + Date.now(),
         razorpayPaymentId: txnId,
         razorpaySignature: 'demo_sig',
       });
     } catch {
-      // Offline fallback verification
+      // Offline / guest fallback verification
     }
 
     const finalizedBooking: Booking = {
@@ -90,14 +90,31 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       setProcessing(true);
       setError('');
 
-      if (!(window as any).Razorpay) {
-        throw new Error(
-          'Razorpay SDK not loaded. Please use the simulated test checkout.'
-        );
+      const hasToken = Boolean(localStorage.getItem('token'));
+      const isServerUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(booking.id);
+
+      // Guest or local demo bookings skip backend order creation and settle via Sandbox Checkout
+      if (!hasToken || !isServerUuid) {
+        await confirmAndFinalize('pay_rzp_sandbox_' + generateSecureCode(8));
+        return;
       }
 
-      // 1. Fetch real Razorpay Order & configured Key ID from Backend
+      // 1. Fetch Razorpay Order & configured Key ID from Backend
       const order = await api.createPaymentOrder(booking.id);
+      const isBackendDemoMode =
+        !order.orderId ||
+        order.orderId.startsWith('order_demo_') ||
+        !order.razorpayKeyId ||
+        order.razorpayKeyId.includes('YOUR_KEY');
+
+      // When live Razorpay merchant credentials are not configured on backend, complete cleanly via Sandbox
+      if (isBackendDemoMode || !(window as any).Razorpay) {
+        await confirmAndFinalize(
+          'pay_rzp_sandbox_' + generateSecureCode(8),
+          order.orderId
+        );
+        return;
+      }
 
       // 2. Configure official Razorpay Checkout options
       const options = {

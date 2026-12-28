@@ -235,4 +235,39 @@ class SecurityAndValidationRegressionTests {
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.content", Matchers.containsString("Fair Exchange")));
     }
+
+    @Test
+    @DisplayName("GET /api/movies excludes unreleased future movies from catalog")
+    void moviesEndpointExcludesUnreleasedFutureTitles() throws Exception {
+        movieRepository.save(Movie.builder()
+                .title("Future Unreleased Blockbuster 2099")
+                .description("TBA unreleased test title")
+                .durationMinutes(150)
+                .genre("Sci-Fi")
+                .language("English")
+                .releaseDate(LocalDate.now().plusYears(1))
+                .isActive(true)
+                .build());
+
+        movieRepository.save(Movie.builder()
+                .title("Released Cinema Feature Today")
+                .description("Released test title")
+                .durationMinutes(130)
+                .genre("Action")
+                .language("English")
+                .releaseDate(LocalDate.now().minusDays(2))
+                .isActive(true)
+                .build());
+
+        MvcResult result = mockMvc.perform(get("/api/movies"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andReturn();
+
+        String body = result.getResponse().getContentAsString();
+        assertFalse(body.contains("Future Unreleased Blockbuster 2099"),
+                "GET /api/movies must not return unreleased future movies");
+        assertTrue(body.contains("Released Cinema Feature Today"),
+                "GET /api/movies should return already-released movies");
+    }
 }

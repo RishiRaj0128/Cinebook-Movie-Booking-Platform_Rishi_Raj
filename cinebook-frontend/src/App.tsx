@@ -106,7 +106,9 @@ export function App() {
         const liveMovies = await api.hydrateLiveMovies(selectedGenre || undefined);
         if (!cancelled && liveMovies && liveMovies.length > 0) {
           setMovies(liveMovies);
-          setFeaturedMovie((prev) => prev || liveMovies[0]);
+          const heroPick = liveMovies.find((m) => Boolean(m.trailerUrl)) || liveMovies[0];
+          setFeaturedMovie(heroPick);
+          setFeaturedIndex(Math.max(0, liveMovies.indexOf(heroPick)));
           fetchGenres();
           fetchCities();
         }
@@ -213,8 +215,9 @@ export function App() {
       const data = await api.getMovies(selectedGenre || undefined);
       setMovies(data);
       if (data.length > 0 && !featuredMovie) {
-        setFeaturedMovie(data[0]);
-        setFeaturedIndex(0);
+        const heroPick = data.find((m) => Boolean(m.trailerUrl)) || data[0];
+        setFeaturedMovie(heroPick);
+        setFeaturedIndex(Math.max(0, data.indexOf(heroPick)));
       }
     } catch (err) {
       console.error('Failed to load movies:', err);
