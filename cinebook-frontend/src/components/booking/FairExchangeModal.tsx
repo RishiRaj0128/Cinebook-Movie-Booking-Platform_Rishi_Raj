@@ -10,6 +10,7 @@ import {
 import { ResaleListing, Booking } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
+import { sanitizePosterUrl } from '@/lib/utils';
 
 const DEFAULT_RESALE_LISTINGS: ResaleListing[] = [
   {
@@ -418,7 +419,7 @@ export const FairExchangeModal: React.FC<FairExchangeModalProps> = ({
                       }}
                     >
                       <img
-                        src={item.posterUrl}
+                        src={sanitizePosterUrl(item.posterUrl)}
                         alt={item.movieTitle}
                         style={{
                           width: 64,

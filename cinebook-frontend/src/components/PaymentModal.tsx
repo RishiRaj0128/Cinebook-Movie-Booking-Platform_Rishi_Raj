@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Booking } from '../types';
 import { api } from '../services/api';
+import { generateSecureCode } from '@/lib/utils';
 
 interface PaymentModalProps {
   booking: Booking;
@@ -180,8 +181,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       // Simulate secure gateway authorization
       await new Promise((resolve) => setTimeout(resolve, 1400));
 
-      const txnId =
-        'PAY_' + Math.random().toString(36).substring(2, 9).toUpperCase();
+      const txnId = 'PAY_' + generateSecureCode(7);
       await confirmAndFinalize(txnId);
     } catch (err: any) {
       setError(
