@@ -1,6 +1,6 @@
 import uuid
 from typing import List, Optional, Dict, Any
-from sqlalchemy import text
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.core.logging import logger
@@ -161,53 +161,62 @@ class RetrievalService:
             fts_sql += " ORDER BY rank DESC LIMIT :fetch_limit"
 
             fts_rows = db.execute(text(fts_sql), fts_params).fetchall()
-            if not fts_rows:
-                # Tokenized ILIKE fallback for natural language queries like "mind-bending sci-fi movies"
+            if fts_rows:
+                for r in fts_rows:
+                    fts_candidates.append({
+                        "id": r.id,
+                        "title": r.title,
+                        "description": r.description,
+                        "genre": r.genre,
+                        "language": r.language,
+                        "rating": float(r.rating) if r.rating else None,
+                        "poster_url": r.poster_url,
+                        "release_date": str(r.release_date),
+                        "score": float(r.rank),
+                        "retrieval_method": "fts"
+                    })
+            else:
+                # Tokenized SQLAlchemy ORM fallback for natural language queries like "mind-bending sci-fi movies"
                 stop_words = {"find", "show", "movie", "movies", "film", "films", "me", "the", "best", "good", "top", "with", "for", "and"}
                 tokens = [
                     tok for tok in query_text.lower().replace("-", " ").split()
                     if len(tok) >= 3 and tok not in stop_words
                 ]
-                # Map shorthand like "sci" / "scifi" -> "science"
-                expanded = []
-                for tok in tokens:
-                    if tok in ("sci", "scifi"):
-                        expanded.append("science")
-                    else:
-                        expanded.append(tok)
+                expanded = ["science" if tok in ("sci", "scifi") else tok for tok in tokens]
                 if expanded:
-                    or_clauses = []
-                    ilike_params: Dict[str, Any] = {"fetch_limit": limit * 2}
-                    for idx, tok in enumerate(expanded[:4]):
-                        key = f"tok_{idx}"
-                        or_clauses.append(
-                            f"(m.title ILIKE :{key} OR COALESCE(m.genre, '') ILIKE :{key} OR COALESCE(m.description, '') ILIKE :{key})"
+                    orm_filters = [
+                        or_(
+                            Movie.title.ilike(f"%{tok}%"),
+                            Movie.genre.ilike(f"%{tok}%"),
+                            Movie.description.ilike(f"%{tok}%"),
                         )
-                        ilike_params[key] = f"%{tok}%"
-                    ilike_sql = f"""
-                        SELECT m.id, m.title, m.description, m.genre, m.language,
-                               m.rating, m.poster_url, m.release_date,
-                               0.5 AS rank
-                        FROM movies m
-                        WHERE m.is_active = true AND ({' OR '.join(or_clauses)})
-                        ORDER BY m.rating DESC NULLS LAST, m.release_date DESC NULLS LAST
-                        LIMIT :fetch_limit
-                    """
-                    fts_rows = db.execute(text(ilike_sql), ilike_params).fetchall()
-
-            for r in fts_rows:
-                fts_candidates.append({
-                    "id": r.id,
-                    "title": r.title,
-                    "description": r.description,
-                    "genre": r.genre,
-                    "language": r.language,
-                    "rating": float(r.rating) if r.rating else None,
-                    "poster_url": r.poster_url,
-                    "release_date": str(r.release_date),
-                    "score": float(r.rank),
-                    "retrieval_method": "fts"
-                })
+                        for tok in expanded[:4]
+                    ]
+                    orm_query = db.query(Movie).filter(Movie.is_active.is_(True), or_(*orm_filters))
+                    if genre:
+                        orm_query = orm_query.filter(Movie.genre.ilike(f"%{genre}%"))
+                    if language:
+                        orm_query = orm_query.filter(Movie.language.ilike(language))
+                    if min_rating is not None:
+                        orm_query = orm_query.filter(Movie.rating >= min_rating)
+                    orm_rows = (
+                        orm_query.order_by(Movie.rating.desc().nullslast(), Movie.release_date.desc().nullslast())
+                        .limit(limit * 2)
+                        .all()
+                    )
+                    for r in orm_rows:
+                        fts_candidates.append({
+                            "id": r.id,
+                            "title": r.title,
+                            "description": r.description,
+                            "genre": r.genre,
+                            "language": r.language,
+                            "rating": float(r.rating) if r.rating else None,
+                            "poster_url": r.poster_url,
+                            "release_date": str(r.release_date),
+                            "score": 0.5,
+                            "retrieval_method": "fts"
+                        })
         except Exception as e:
             logger.warning(f"Full-text search execution failed: {str(e)}")
             try:

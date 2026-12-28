@@ -19,6 +19,7 @@ import {
   ChevronDown,
   Code2,
   FileText,
+  Image as ImageIcon,
   Languages,
   Lightbulb,
   Plus,
@@ -255,18 +256,6 @@ function AttachmentChip({
 }) {
   const { file } = attachment;
   const isImage = file.type.startsWith("image/");
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-
-  // Object URLs are created after mount and revoked on unmount, so a
-  // removed chip doesn't keep its image in memory.
-  useEffect(() => {
-    if (!isImage) {
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file, isImage]);
 
   return (
     <motion.li
@@ -282,18 +271,8 @@ function AttachmentChip({
       transition={{ duration: 0.2, ease: EASE_OUT }}
     >
       <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-black/5 text-black/50 dark:bg-white/10 dark:text-white/60">
-        {previewUrl ? (
-          // biome-ignore lint/performance/noImgElement: object URL preview, nothing to optimise
-          // biome-ignore lint/a11y/noNoninteractiveElementInteractions: onError is not an interaction
-          <img
-            alt=""
-            className="size-full object-cover"
-            height={36}
-            // Some photos can't be drawn here, such as HEIC in Chrome.
-            onError={() => setPreviewUrl(null)}
-            src={previewUrl}
-            width={36}
-          />
+        {isImage ? (
+          <ImageIcon aria-hidden="true" className="size-4" />
         ) : (
           <FileText aria-hidden="true" className="size-4" />
         )}
