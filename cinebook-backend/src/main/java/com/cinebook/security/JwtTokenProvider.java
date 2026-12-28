@@ -1,57 +1,89 @@
 package com.cinebook.security;
 
-import io.jsonwebtoken.*;
-import io.jsonwebtoken.security.Keys;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSSigner;
+import com.nimbusds.jose.JWSVerifier;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jose.crypto.MACVerifier;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
 import java.util.Date;
 import java.util.UUID;
 
 /**
- * Handles JWT generation and validation using JJWT 0.12.x.
+ * Handles JWT generation and validation using Nimbus JOSE+JWT (HS256 JWS only).
  */
 @Component
 @Slf4j
 public class JwtTokenProvider {
 
-    private final SecretKey key;
+    private final byte[] secretBytes;
     private final long expirationMs;
 
     public JwtTokenProvider(
             @Value("${jwt.secret}") String secret,
             @Value("${jwt.expiration-ms}") long expirationMs) {
-        this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
+        if (keyBytes.length < 32) {
+            throw new IllegalArgumentException("JWT secret must be at least 256 bits (32 bytes)");
+        }
+        this.secretBytes = keyBytes;
         this.expirationMs = expirationMs;
     }
 
     public String generateToken(UUID userId, String email, String role) {
-        return Jwts.builder()
+        Date now = new Date();
+        Date expiry = new Date(now.getTime() + expirationMs);
+
+        JWTClaimsSet claims = new JWTClaimsSet.Builder()
                 .subject(userId.toString())
                 .claim("email", email)
                 .claim("role", role)
-                .issuedAt(new Date())
-                .expiration(new Date(System.currentTimeMillis() + expirationMs))
-                .signWith(key)
-                .compact();
+                .issueTime(now)
+                .expirationTime(expiry)
+                .build();
+
+        try {
+            JWSSigner signer = new MACSigner(secretBytes);
+            SignedJWT signedJwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims);
+            signedJwt.sign(signer);
+            return signedJwt.serialize();
+        } catch (JOSEException e) {
+            throw new IllegalStateException("Failed to sign JWT token", e);
+        }
     }
 
-    public Claims parseToken(String token) {
-        return Jwts.parser()
-                .verifyWith(key)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+    public JWTClaimsSet parseToken(String token) {
+        try {
+            SignedJWT signedJwt = SignedJWT.parse(token);
+            JWSVerifier verifier = new MACVerifier(secretBytes);
+            if (!signedJwt.verify(verifier)) {
+                throw new SecurityException("Invalid JWT signature");
+            }
+            JWTClaimsSet claims = signedJwt.getJWTClaimsSet();
+            Date expiry = claims.getExpirationTime();
+            if (expiry == null || !expiry.after(new Date())) {
+                throw new SecurityException("JWT token is expired");
+            }
+            return claims;
+        } catch (ParseException | JOSEException e) {
+            throw new IllegalArgumentException("Malformed or unverifiable JWT token", e);
+        }
     }
 
     public boolean validateToken(String token) {
         try {
             parseToken(token);
             return true;
-        } catch (JwtException | IllegalArgumentException e) {
+        } catch (RuntimeException e) {
             log.warn("Invalid JWT: {}", e.getMessage());
             return false;
         }
