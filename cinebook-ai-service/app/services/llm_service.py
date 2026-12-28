@@ -3,6 +3,7 @@ from typing import List, Dict, Any, Optional
 from app.config import settings
 from app.core.logging import logger
 from app.agents.prompts import SYSTEM_AGENT_PROMPT
+from app.agents.guardrails import check_domain_guardrail
 
 class LLMService:
     @staticmethod
@@ -15,20 +16,38 @@ class LLMService:
         Sends conversational messages and optional tool definitions to Groq LLM.
         Falls back to deterministic rule-based tool-selector if running without API key.
         """
-        if not settings.GROQ_API_KEY or settings.GROQ_API_KEY.startswith("mock"):
-            logger.info("Using local deterministic tool-selection mock (no external Groq key configured).")
+        last_user_msg = ""
+        for m in reversed(messages):
+            if m.get("role") == "user":
+                last_user_msg = str(m.get("content", "")).lower()
+                break
+
+        guard_refusal = check_domain_guardrail(last_user_msg)
+        if guard_refusal:
+            return {
+                "content": guard_refusal,
+                "tool_calls": [],
+                "finish_reason": "stop"
+            }
+
+        if not settings.GROQ_API_KEY or settings.GROQ_API_KEY.startswith("mock") or "YOUR_GROQ_API_KEY" in settings.GROQ_API_KEY:
+            logger.info("Using local deterministic tool-selection reasoning (no valid Groq key configured).")
             return LLMService._mock_reasoning(messages)
 
         try:
             from groq import Groq
-            client = Groq(api_key=settings.GROQ_API_KEY)
+            client = Groq(
+                api_key=settings.GROQ_API_KEY,
+                timeout=min(float(settings.GROQ_TIMEOUT_SECONDS), 8.0),
+                max_retries=0,
+            )
 
             kwargs: Dict[str, Any] = {
                 "model": settings.GROQ_MODEL,
                 "messages": messages,
                 "temperature": temperature,
                 "max_tokens": settings.GROQ_MAX_TOKENS,
-                "timeout": settings.GROQ_TIMEOUT_SECONDS,
+                "timeout": min(float(settings.GROQ_TIMEOUT_SECONDS), 8.0),
             }
             if tools:
                 kwargs["tools"] = tools
@@ -68,11 +87,84 @@ class LLMService:
                 last_user_msg = str(m.get("content", "")).lower()
                 break
 
-        # Check if previous message already had tool output
-        has_tool_results = any(m.get("role") == "tool" for m in messages)
-        if has_tool_results:
+        guard_refusal = check_domain_guardrail(last_user_msg)
+        if guard_refusal:
             return {
-                "content": "Based on our live catalog search, here are top matching titles that align with your preference. Let me know if you would like to inspect showtimes or check ticket pricing!",
+                "content": guard_refusal,
+                "tool_calls": [],
+                "finish_reason": "stop"
+            }
+
+        # Check if previous message already had tool output and format concrete results
+        tool_msgs = [m for m in messages if m.get("role") == "tool"]
+        if tool_msgs:
+            try:
+                last_tool = tool_msgs[-1]
+                tool_name = last_tool.get("name", "")
+                parsed = json.loads(last_tool.get("content", "[]"))
+                if isinstance(parsed, list) and parsed:
+                    lines = []
+                    for item in parsed[:3]:
+                        if isinstance(item, dict) and item.get("title"):
+                            genre = item.get("genre") or "Cinema"
+                            lang = item.get("language") or ""
+                            rating = item.get("rating")
+                            rating_str = f" ★ {rating}" if rating else ""
+                            lines.append(f"• **{item['title']}** ({genre}{' • ' + lang if lang else ''}{rating_str})")
+                    if lines:
+                        return {
+                            "content": "Here are top matching CineBook catalog titles:\n" + "\n".join(lines) + "\n\nClick any movie card to view showtimes and 3D seats!",
+                            "tool_calls": [],
+                            "finish_reason": "stop"
+                        }
+                elif isinstance(parsed, dict):
+                    if "available_slots" in parsed:
+                        slots = ", ".join(f"{s['theater']} ({s['screen']} @ {s['time']}, ₹{s['price_inr']})" for s in parsed["available_slots"][:3])
+                        return {
+                            "content": f"**Showtimes in {parsed.get('city', 'your city')}** for **{parsed.get('movie', 'Featured Movies')}**: {slots}.",
+                            "tool_calls": [],
+                            "finish_reason": "stop"
+                        }
+                    if "total_amount_inr" in parsed:
+                        return {
+                            "content": f"**Ticket Quote ({parsed['num_tickets']} × {parsed['tier']})**: Subtotal ₹{parsed['subtotal_inr']} + Convenience ₹{parsed['convenience_fee_inr']} + GST ₹{parsed['gst_18_percent_inr']} = **Total ₹{parsed['total_amount_inr']}**.",
+                            "tool_calls": [],
+                            "finish_reason": "stop"
+                        }
+            except Exception:
+                pass
+            return {
+                "content": "Based on our live catalog search, here are top matching titles and show details that align with your request. Let me know if you want showtimes, pricing, or help with 3D seat selection!",
+                "tool_calls": [],
+                "finish_reason": "stop"
+            }
+
+        if any(w in last_user_msg for w in ["fair exchange", "resale", "waitlist", "scalping"]):
+            return {
+                "content": (
+                    "**CineBook Fair Exchange** lets ticket holders resell confirmed tickets strictly at **face value** (zero scalping markup). "
+                    "When purchased, the seller's old QR pass is invalidated and a fresh QR pass is issued to the buyer. "
+                    "Click **Fair Exchange** in the top navbar to browse listings or join a sold-out show waitlist!"
+                ),
+                "tool_calls": [],
+                "finish_reason": "stop"
+            }
+
+        if any(w in last_user_msg for w in ["split", "group", "bill", "friends"]):
+            return {
+                "content": (
+                    "**Split & Hold (Split the Bill)** lets you select 2–6 seats in the **3D Auditorium** and click **Split & Hold**. "
+                    "Seats lock for **10 minutes** while each friend opens the shared link, claims their seat, and pays only their individual share!"
+                ),
+                "tool_calls": [],
+                "finish_reason": "stop"
+            }
+
+        if any(w in last_user_msg for w in ["snack", "interval", "popcorn", "nachos"]):
+            return {
+                "content": (
+                    "**Interval Express Snacks** lets you pre-order Caramel Popcorn, Queso Nachos, Churros, or Combos directly inside the Seat Map checkout so they're delivered at intermission!"
+                ),
                 "tool_calls": [],
                 "finish_reason": "stop"
             }

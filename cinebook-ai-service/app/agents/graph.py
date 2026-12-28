@@ -3,6 +3,7 @@ from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
 
 from app.agents.state import AgentState
+from app.agents.guardrails import check_domain_guardrail
 from app.agents.nodes import (
     understand_intent_node,
     agent_reasoning_node,
@@ -42,6 +43,16 @@ class CineBookAgent:
             "iteration_count": 0,
             "final_response": None
         }
+
+        # Step 0: Enforce strict CineBook domain & anti-injection guardrail
+        guard_refusal = check_domain_guardrail(user_message)
+        if guard_refusal:
+            return {
+                "response": guard_refusal,
+                "tool_calls": [],
+                "recommended_movies": [],
+                "intent": "SAFETY_OR_OFF_TOPIC_GUARD",
+            }
 
         # Step 1: Understand Intent
         intent_update = understand_intent_node(state)

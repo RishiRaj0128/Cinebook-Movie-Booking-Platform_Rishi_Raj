@@ -79,6 +79,7 @@ def execute_tools_node(state: AgentState, db: Session) -> Dict[str, Any]:
         output_data = exec_result.get("output", {})
         tool_messages.append({
             "role": "tool",
+            "tool_call_id": tc.get("id", f"tc-{len(executed_tools)}"),
             "name": t_name,
             "content": json.dumps(output_data)
         })

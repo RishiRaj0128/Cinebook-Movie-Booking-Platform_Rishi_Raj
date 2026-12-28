@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Download, ShieldCheck, RefreshCw } from 'lucide-react';
 import { api } from '../services/api';
+import { TextureCard, TextureCardContent } from '@/components/ui/texture-card';
 
 interface AdminDashboardModalProps {
   onClose: () => void;
@@ -37,10 +38,9 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     setSyncing(true);
     setMessage('');
     try {
-      const res = await fetch('/api/tmdb/sync?pages=2', { method: 'POST' });
-      const data = await res.json();
+      const data = await api.syncTmdbMovies(2);
       setMessage(
-        data.message || `Successfully synced popular movies from TMDB!`
+        data?.message || `Successfully synced popular movies from TMDB!`
       );
       onRefreshMovies();
     } catch (err: any) {
@@ -86,88 +86,62 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         </h2>
 
         {/* Quick Bulk TMDB Sync */}
-        <div
-          className="glass-panel"
-          style={{ padding: '1.5rem', marginBottom: '1.5rem' }}
-        >
-          <h3
-            style={{
-              fontSize: '1rem',
-              fontWeight: 700,
-              marginBottom: '0.5rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
-            <RefreshCw size={16} /> Fetch Popular Movies Live from TMDB
-          </h3>
-          <p
-            style={{
-              fontSize: '0.85rem',
-              color: '#9ca3af',
-              marginBottom: '1rem',
-            }}
-          >
-            Automatically fetches and imports top trending movies directly from
-            TMDB API across all genres.
-          </p>
-          <button
-            className="btn btn-primary"
-            onClick={handleBulkSync}
-            disabled={syncing}
-            style={{ width: '100%' }}
-          >
-            {syncing
-              ? 'Fetching TMDB Movies...'
-              : '⚡ Bulk Sync Top Movies from TMDB'}
-          </button>
-        </div>
+        <TextureCard className="mb-5 bg-slate-900/70">
+          <TextureCardContent className="p-5">
+            <h3 className="mb-2 flex items-center gap-1.5 text-base font-bold text-white">
+              <RefreshCw size={16} /> Fetch Popular Movies Live from TMDB
+            </h3>
+            <p className="mb-4 text-sm text-slate-400">
+              Automatically fetches and imports top trending movies directly from
+              TMDB API across all genres.
+            </p>
+            <button
+              className="btn btn-primary w-full"
+              onClick={handleBulkSync}
+              disabled={syncing}
+            >
+              {syncing
+                ? 'Fetching TMDB Movies...'
+                : '⚡ Bulk Sync Top Movies from TMDB'}
+            </button>
+          </TextureCardContent>
+        </TextureCard>
 
         {/* Import single movie by ID */}
-        <div className="glass-panel" style={{ padding: '1.5rem' }}>
-          <h3
-            style={{
-              fontSize: '1rem',
-              fontWeight: 700,
-              marginBottom: '0.75rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
-            <Download size={16} /> Import Specific Movie by TMDB ID
-          </h3>
-          <form onSubmit={handleImport} style={{ display: 'flex', gap: 10 }}>
-            <input
-              type="number"
-              className="form-input"
-              placeholder="e.g. 550, 27205, 299536"
-              value={tmdbId}
-              onChange={(e) => setTmdbId(e.target.value)}
-              required
-            />
-            <button
-              type="submit"
-              className="btn btn-secondary"
-              disabled={loading}
-            >
-              {loading ? 'Importing...' : 'Import'}
-            </button>
-          </form>
+        <TextureCard className="bg-slate-900/70">
+          <TextureCardContent className="p-5">
+            <h3 className="mb-3 flex items-center gap-1.5 text-base font-bold text-white">
+              <Download size={16} /> Import Specific Movie by TMDB ID
+            </h3>
+            <form onSubmit={handleImport} className="flex gap-2.5">
+              <input
+                type="number"
+                className="form-input"
+                placeholder="e.g. 550, 27205, 299536"
+                value={tmdbId}
+                onChange={(e) => setTmdbId(e.target.value)}
+                required
+              />
+              <button
+                type="submit"
+                className="btn btn-secondary"
+                disabled={loading}
+              >
+                {loading ? 'Importing...' : 'Import'}
+              </button>
+            </form>
 
-          {message && (
-            <div
-              style={{
-                marginTop: '1rem',
-                fontSize: '0.875rem',
-                color: message.includes('failed') ? '#ef4444' : '#10b981',
-              }}
-            >
-              {message}
-            </div>
-          )}
-        </div>
+            {message && (
+              <div
+                className={`mt-4 text-sm ${
+                  message.includes('failed') ? 'text-red-400' : 'text-emerald-400'
+                }`}
+              >
+                {message}
+              </div>
+            )}
+          </TextureCardContent>
+        </TextureCard>
       </div>
     </div>
   );

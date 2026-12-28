@@ -85,10 +85,10 @@ CineBook addresses core operational challenges in modern multiplex movie booking
 
 ```
  CineBook Enterprise Platform
- ├── Frontend SPA (React 18 + Vite + TypeScript + Lucide Icons + Tailwind)
+ ├── Frontend 3D SPA (React 18 + Vite + TypeScript + Three.js/R3F + Tailwind + SmoothUI/MagicUI/CultUI/AnimateUI/KokonutUI)
  ├── Transactional Core (Java 21 + Spring Boot 3.3.5 + Spring Security JWT + JPA)
  ├── Agentic AI Microservice (Python 3.12 + FastAPI + LangGraph + Groq Llama 3.3)
- └── Unified Database & Cache (PostgreSQL 16 + pgvector 384d + Redis 7)
+ └── Unified Database & In-Memory Cache (PostgreSQL 16 + pgvector 384d + Spring simple cache)
 ```
 
 ### Architecture Highlights
@@ -230,14 +230,14 @@ sequenceDiagram
     actor Gate as Gate Ticket Scanner
 
     User->>FE: Select Movie, Showtime & Seats (A1, A2)
-    FE->>BE: POST /api/bookings/hold (Hold Seats)
-    BE->>DB: Lock Seats (status = HELD, 10 min expiry)
+    FE->>BE: POST /api/shows/hold-seats (Hold Seats)
+    BE->>DB: Lock Seats (status = LOCKED, 10 min expiry)
     BE-->>FE: Return Hold Session Confirmation
     User->>FE: Confirm Checkout / Payment
-    FE->>BE: POST /api/bookings/confirm
+    FE->>BE: POST /api/bookings + POST /api/payments/verify (or /wallet-pay)
     BE->>DB: Update Booking (CONFIRMED) & Seats (BOOKED)
     BE-->>FE: Return Booking Pass & Plain-Text QR Payload
-    FE-->>User: Render Ticket Pass Modal with QR Code
+    FE-->>User: Render 3D Ticket Pass Modal with Dynamic QR Code
 
     Note over User,Gate: Entry Gate Verification
     Gate->>BE: GET /api/bookings/public/{bookingId}
@@ -271,8 +271,9 @@ When a customer selects seats, the backend executes `SeatLockService.holdSeats()
 Seat prices are calculated via `PricingUtil.calculateSeatPrice()`:
 $$\text{Final Price} = \text{Base Price} \times \text{Seat Type Multiplier}$$
 - **Regular Seat:** 1.0× Base Price
-- **Premium Seat:** 1.3× Base Price
-- **Recliner Seat:** 1.8× Base Price
+- **Premium Seat:** 1.5× Base Price
+- **Recliner Seat:** 2.0× Base Price
+- **Platform Fees:** 2.5% Convenience Fee + 18% GST (`PricingUtil.java`)
 
 ### 5.3 Universal QR Gate Pass Engine
 Generates a structured plain-text string encoded into a QR image:
@@ -450,26 +451,32 @@ The exact IR and Agentic AI architectures built for CineBook directly transfer t
 | `GET` | `/api/movies` | List all active movies with optional genre filter |
 | `GET` | `/api/movies/{id}` | Get detailed movie metadata & trailer URL |
 | `GET` | `/api/theaters/cities` | List all available Indian cities |
-| `GET` | `/api/shows/movie/{movieId}` | Get showtimes grouped by theater for a movie |
+| `GET` | `/api/shows?movieId={id}&date={YYYY-MM-DD}` | Get showtimes for a movie and date (returns `400` if params omitted) |
 | `GET` | `/api/shows/{showId}/seats` | Fetch interactive seat layout & hold statuses |
-| `GET` | `/api/bookings/public/{id}` | **Public Gate Scanner Verification Endpoint** |
+| `GET` | `/api/bookings/public/{id}` | **Public Gate Scanner Verification Endpoint** (minimal PII-free DTO) |
 
 ### Authenticated Endpoints (JWT Required)
 | Method | Endpoint | Description |
 |---|---|---|
 | `POST` | `/api/auth/register` | Create a new user account |
 | `POST` | `/api/auth/login` | Authenticate user & return JWT tokens |
-| `POST` | `/api/bookings/hold` | Temporarily hold selected seats for 10 minutes |
-| `POST` | `/api/bookings/confirm` | Confirm booking & complete ticket reservation |
-| `GET` | `/api/bookings/my` | View user's ticket booking history |
+| `GET` | `/api/auth/me` | Fetch current authenticated user profile (`@JsonIgnore` on password) |
+| `POST` | `/api/shows/hold-seats` | Temporarily hold selected seats for 10 minutes (`PESSIMISTIC_WRITE`) |
+| `POST` | `/api/bookings` | Create a booking for held seats |
+| `GET` | `/api/bookings` | View authenticated user's ticket booking history |
+| `POST` | `/api/payments/create-order` | Create Razorpay order for a pending booking |
+| `POST` | `/api/payments/verify` | Verify Razorpay payment signature & confirm booking |
+| `POST` | `/api/payments/wallet-pay` | Idempotent wallet checkout with double-entry ledger transfer |
 | `POST` | `/api/ai/recommend` | Natural language AI movie recommendations |
+| `POST` | `/api/ai/search` | Hybrid pgvector semantic + full-text movie search |
+| `POST` | `/api/ai/chat` | LangGraph agentic concierge conversation endpoint |
 
 ---
 
 ## 9. Security & Authentication Model
 
 - **Stateless JWT Authentication:** Short-lived access tokens (24 hours) with refresh token rotation.
-- **Role-Based Access Control (RBAC):** `ROLE_USER` for customer reservations and `ROLE_ADMIN` for theater/movie management.
+- **Role-Based Access Control (RBAC):** `CUSTOMER` (`ROLE_CUSTOMER`) for customer reservations and `ADMIN` (`ROLE_ADMIN`) for theater/movie management.
 - **CORS & CSRF Protection:** Strict origin controls configured in `SecurityConfig.java`.
 - **Credential Protection:** Externalized configuration properties with zero plain-text secrets in tracked code.
 
@@ -505,10 +512,15 @@ Cinebook-Movie-Booking-Platform_Rishi_Raj/
 │   ├── tests/                          # 31 unit & evaluation tests
 │   ├── Dockerfile                      # Non-root multi-stage container
 │   └── requirements.txt                # Python dependencies
-├── cinebook-frontend/                 # React Single Page Application
+├── cinebook-frontend/                 # React 3D Interactive Single Page Application
 │   ├── src/
-│   │   ├── components/ai/              # AIChatDrawer, ChatMessage, Feedback, ToolStatus
-│   │   ├── components/                 # Modals (SeatMap, Ticket, FairExchange)
+│   │   ├── components/three/           # WebGL Three.js 3D Hero Stage & 3D Auditorium Hall + Safe Boundary
+│   │   ├── components/ai/              # AIChatDrawer (SmoothUI SiriOrb), ChatMessage, Feedback, ToolStatus
+│   │   ├── components/ui/              # Magic UI (BorderBeam, ShimmerButton, Particles, NumberTicker) & Cult UI (TextureCard)
+│   │   ├── components/smoothui/        # SmoothUI SiriOrb & AI Motion Core
+│   │   ├── components/animate-ui/      # Animate UI Radix Tabs & Shine Primitives
+│   │   ├── components/kokonutui/       # Kokonut UI ParticleButton & AI Prompt
+│   │   ├── components/                 # 3D MovieCard, SeatMapModal (3D Hall + POV), TicketModal (3D Foil), Modals
 │   │   └── services/api.ts             # REST client for backend and AI endpoints
 ├── deploy/                             # Production Deployment Manifests
 │   ├── k8s/                            # Kubernetes Deployments, HPA, Services & ConfigMaps

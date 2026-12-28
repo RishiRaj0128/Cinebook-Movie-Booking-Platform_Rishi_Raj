@@ -8,6 +8,9 @@ import {
   Eye,
   Utensils,
   Users,
+  Box,
+  Grid3x3,
+  Camera,
 } from 'lucide-react';
 import { Show, ShowSeat, Booking, SnackOrderItem, GroupBookingSession } from '../types';
 import { api } from '../services/api';
@@ -16,6 +19,14 @@ import { PaymentModal } from './PaymentModal';
 import { SeatSightlinePreview } from './seatmap/SeatSightlinePreview';
 import { IntervalExpressModal } from './booking/IntervalExpressModal';
 import { GroupBookingModal } from './booking/GroupBookingModal';
+import { Auditorium3DCanvas } from './three/Auditorium3DCanvas';
+import { BorderBeam } from '@/components/ui/border-beam';
+import ParticleButton from '@/components/kokonutui/particle-button';
+import {
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from '@/components/animate-ui/components/radix/tabs';
 
 interface SeatMapModalProps {
   show: Show;
@@ -46,19 +57,21 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
   // New Innovative Features State
   const [hoveredSeat, setHoveredSeat] = useState<ShowSeat | null>(null);
   const [showSightline, setShowSightline] = useState<boolean>(true);
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
+  const [cameraMode, setCameraMode] = useState<'ORBIT' | 'POV'>('ORBIT');
   const [selectedSnacks, setSelectedSnacks] = useState<SnackOrderItem[]>([]);
   const [showSnackModal, setShowSnackModal] = useState<boolean>(false);
   const [activeGroupSession, setActiveGroupSession] = useState<GroupBookingSession | null>(null);
 
 
-  // Generate dynamic seat map if backend returns empty or 404
+  // Generate dynamic seat map if backend returns empty or 404 (matches DataInitializer + PricingUtil)
   const generateDynamicSeats = (currentShow: Show): ShowSeat[] => {
     const rows = [
       { label: 'A', type: 'REGULAR' as const, priceMult: 1.0 },
       { label: 'B', type: 'REGULAR' as const, priceMult: 1.0 },
-      { label: 'C', type: 'PREMIUM' as const, priceMult: 1.3 },
-      { label: 'D', type: 'PREMIUM' as const, priceMult: 1.3 },
-      { label: 'E', type: 'RECLINER' as const, priceMult: 1.8 },
+      { label: 'C', type: 'PREMIUM' as const, priceMult: 1.5 },
+      { label: 'D', type: 'RECLINER' as const, priceMult: 2.0 },
+      { label: 'E', type: 'RECLINER' as const, priceMult: 2.0 },
     ];
     const generated: ShowSeat[] = [];
     const base = currentShow.basePrice || 25000;
@@ -171,9 +184,11 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
       localStorage.setItem(`cinebook_group_${groupId}`, JSON.stringify(session));
     } catch {}
 
-    setActiveGroupSession(session);
     if (onOpenGroupSession) {
       onOpenGroupSession(session);
+      onClose();
+    } else {
+      setActiveGroupSession(session);
     }
   };
 
@@ -254,12 +269,20 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
     <>
       <div className="modal-overlay" onClick={onClose}>
         <div
-          className="modal-content"
-          style={{ maxWidth: 740, padding: '2rem' }}
+          className="modal-content relative overflow-y-auto"
+          style={{ maxWidth: 840, maxHeight: '92vh', padding: '1.75rem' }}
           onClick={(e) => e.stopPropagation()}
         >
+          <BorderBeam
+            size={180}
+            duration={9}
+            borderWidth={1.25}
+            colorFrom="#e50914"
+            colorTo="#38bdf8"
+          />
           <button
             onClick={onClose}
+            aria-label="Close seat map"
             style={{
               position: 'absolute',
               top: 16,
@@ -268,6 +291,7 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
               border: 'none',
               color: '#9ca3af',
               cursor: 'pointer',
+              zIndex: 20,
             }}
           >
             <X size={20} />
@@ -323,116 +347,138 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
             </div>
           )}
 
-          {/* Cinema Screen Curved Bar */}
-          <div className="screen-display">
-            <span className="screen-text">Screen This Way</span>
-          </div>
+          {/* 3D / 2D View Switcher + Camera POV + Snacks */}
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Tabs
+                value={viewMode}
+                onValueChange={(v) => setViewMode(v as '3d' | '2d')}
+              >
+                <TabsList className="border border-white/10 bg-black/40 p-1">
+                  <TabsTrigger
+                    value="3d"
+                    className="rounded-md px-3 py-1.5 text-xs font-bold text-slate-300 data-[state=active]:bg-[#e50914] data-[state=active]:text-white"
+                  >
+                    <Box size={13} /> 3D Auditorium
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value="2d"
+                    className="rounded-md px-3 py-1.5 text-xs font-bold text-slate-300 data-[state=active]:bg-sky-500 data-[state=active]:text-white"
+                  >
+                    <Grid3x3 size={13} /> 2D Grid
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
 
-          {/* Innovative Feature Toggles (Sightline Simulator & Interval Express) */}
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '1rem',
-              flexWrap: 'wrap',
-              gap: 8,
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setShowSightline(!showSightline)}
-              style={{
-                background: showSightline ? 'rgba(239, 68, 68, 0.15)' : 'rgba(255,255,255,0.06)',
-                border: showSightline ? '1px solid #ef4444' : '1px solid rgba(255,255,255,0.1)',
-                borderRadius: '20px',
-                padding: '6px 14px',
-                fontSize: '0.8rem',
-                fontWeight: 700,
-                color: showSightline ? '#f87171' : '#9ca3af',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                transition: 'all 0.2s',
-              }}
-            >
-              <Eye size={15} /> 3D Sightline Simulator: {showSightline ? 'ACTIVE' : 'OFF'}
-            </button>
+              {viewMode === '3d' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCameraMode((prev) => (prev === 'ORBIT' ? 'POV' : 'ORBIT'))
+                  }
+                  className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+                    cameraMode === 'POV'
+                      ? 'border-sky-400 bg-sky-500/20 text-sky-300'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'
+                  }`}
+                >
+                  <Camera size={14} />
+                  {cameraMode === 'POV' ? 'Seat POV Active (Exit)' : 'Preview Seat POV'}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowSightline(!showSightline)}
+                className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+                  showSightline
+                    ? 'border-red-500/50 bg-red-500/15 text-red-300'
+                    : 'border-white/10 bg-white/5 text-slate-400'
+                }`}
+              >
+                <Eye size={14} /> Sightline: {showSightline ? 'ON' : 'OFF'}
+              </button>
+            </div>
 
             <button
               type="button"
               onClick={() => setShowSnackModal(true)}
-              style={{
-                background: selectedSnacks.length > 0 ? 'rgba(16, 185, 129, 0.15)' : 'rgba(255,255,255,0.06)',
-                border: selectedSnacks.length > 0 ? '1px solid #10b981' : '1px solid rgba(255,255,255,0.1)',
-                borderRadius: '20px',
-                padding: '6px 14px',
-                fontSize: '0.8rem',
-                fontWeight: 700,
-                color: selectedSnacks.length > 0 ? '#34d399' : '#d1d5db',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                transition: 'all 0.2s',
-              }}
+              className={`flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${
+                selectedSnacks.length > 0
+                  ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
+                  : 'border-white/10 bg-white/5 text-slate-200 hover:border-white/25'
+              }`}
             >
-              <Utensils size={15} />
+              <Utensils size={14} />
               {selectedSnacks.length > 0
                 ? `🍿 Snacks Added (₹${(snacksTotalPaise / 100).toFixed(0)})`
-                : '🍿 Add Interval Express Snacks'}
+                : '🍿 Interval Express Snacks'}
             </button>
           </div>
 
-          {/* 3D Sightline Preview Box */}
+          {/* 3D Auditorium Interactive WebGL Hall OR 2D Classic Grid */}
+          {loading ? (
+            <div style={{ padding: '3rem', textAlign: 'center', color: '#9ca3af' }}>
+              Loading interactive seat map...
+            </div>
+          ) : viewMode === '3d' ? (
+            <div className="mb-4">
+              <Auditorium3DCanvas
+                seats={seats}
+                selectedSeatIds={selectedSeatIds}
+                hoveredSeat={hoveredSeat}
+                movieTitle={show.movie.title}
+                cameraMode={cameraMode}
+                onHoverSeat={setHoveredSeat}
+                onToggleSeat={toggleSeatSelection}
+              />
+            </div>
+          ) : (
+            <>
+              <div className="screen-display">
+                <span className="screen-text">Screen This Way</span>
+              </div>
+              <div className="seat-grid" style={{ marginBottom: '1.25rem' }}>
+                {Object.keys(rowsMap)
+                  .sort()
+                  .map((rowLabel) => (
+                    <div key={rowLabel} className="seat-row">
+                      <div className="row-label">{rowLabel}</div>
+                      {rowsMap[rowLabel].map((seat) => {
+                        const isSelected = selectedSeatIds.includes(seat.id);
+                        let className = 'seat ';
+                        if (seat.status === 'BOOKED') className += 'seat-booked';
+                        else if (seat.status === 'LOCKED')
+                          className += 'seat-locked';
+                        else if (isSelected) className += 'seat-selected';
+                        else className += 'seat-available';
+
+                        return (
+                          <div
+                            key={seat.id}
+                            className={className}
+                            onClick={() => toggleSeatSelection(seat)}
+                            onMouseEnter={() => setHoveredSeat(seat)}
+                            title={`${seat.seat.rowLabel}${seat.seat.seatNumber} — ₹${(seat.price / 100).toFixed(0)} (${seat.seat.seatType})`}
+                          >
+                            {seat.seat.seatNumber}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+              </div>
+            </>
+          )}
+
+          {/* 3D Sightline Telemetry Preview */}
           {showSightline && (
-            <div style={{ marginBottom: '1.25rem' }}>
+            <div style={{ marginBottom: '1.15rem' }}>
               <SeatSightlinePreview
                 rowLabel={hoveredSeat?.seat.rowLabel || selectedSeats[0]?.seat.rowLabel || 'C'}
                 seatNumber={hoveredSeat?.seat.seatNumber || selectedSeats[0]?.seat.seatNumber || 4}
                 movieTitle={show.movie.title}
               />
-            </div>
-          )}
-
-          {/* Seat Grid */}
-          {loading ? (
-            <div
-              style={{ padding: '3rem', textAlign: 'center', color: '#9ca3af' }}
-            >
-              Loading interactive seat map...
-            </div>
-          ) : (
-            <div className="seat-grid" style={{ marginBottom: '1.25rem' }}>
-              {Object.keys(rowsMap)
-                .sort()
-                .map((rowLabel) => (
-                  <div key={rowLabel} className="seat-row">
-                    <div className="row-label">{rowLabel}</div>
-                    {rowsMap[rowLabel].map((seat) => {
-                      const isSelected = selectedSeatIds.includes(seat.id);
-                      let className = 'seat ';
-                      if (seat.status === 'BOOKED') className += 'seat-booked';
-                      else if (seat.status === 'LOCKED')
-                        className += 'seat-locked';
-                      else if (isSelected) className += 'seat-selected';
-                      else className += 'seat-available';
-
-                      return (
-                        <div
-                          key={seat.id}
-                          className={className}
-                          onClick={() => toggleSeatSelection(seat)}
-                          onMouseEnter={() => setHoveredSeat(seat)}
-                          title={`${seat.seat.rowLabel}${seat.seat.seatNumber} — ₹${(seat.price / 100).toFixed(0)} (${seat.seat.seatType}) • Hover for 3D Sightline`}
-                        >
-                          {seat.seat.seatNumber}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ))}
             </div>
           )}
 
@@ -597,24 +643,17 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
                 </button>
               )}
 
-              <button
-                className="btn btn-primary"
+              <ParticleButton
+                type="button"
                 disabled={selectedSeatIds.length === 0 || holding}
                 onClick={handleProceedToPayment}
-                style={{
-                  padding: '10px 24px',
-                  fontSize: '0.95rem',
-                  fontWeight: 800,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                }}
+                className="h-11 rounded-xl bg-gradient-to-r from-[#e50914] to-[#b90710] px-5 text-sm font-extrabold text-white shadow-[0_6px_20px_rgba(229,9,20,0.45)] disabled:opacity-50"
               >
-                <CreditCard size={18} />
+                <CreditCard size={17} />
                 {holding
                   ? 'Securing Seats...'
                   : `Proceed to Pay (₹${(totalAmountPaise / 100).toFixed(0)})`}
-              </button>
+              </ParticleButton>
             </div>
           </div>
         </div>

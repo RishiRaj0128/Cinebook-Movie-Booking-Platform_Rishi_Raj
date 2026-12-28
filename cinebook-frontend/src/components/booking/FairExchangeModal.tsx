@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { ResaleListing, Booking } from '../../types';
 import { useAuth } from '../../context/AuthContext';
+import { api } from '../../services/api';
 
 const DEFAULT_RESALE_LISTINGS: ResaleListing[] = [
   {
@@ -74,10 +75,27 @@ export const FairExchangeModal: React.FC<FairExchangeModalProps> = ({
 }) => {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<'listings' | 'waitlist'>('listings');
-  const [allListings, setAllListings] = useState<ResaleListing[]>([
-    ...userResaleListings,
-    ...DEFAULT_RESALE_LISTINGS,
-  ]);
+  const [soldIds, setSoldIds] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('cinebook_resale_sold') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [allListings, setAllListings] = useState<ResaleListing[]>(() => {
+    const soldSet = new Set<string>(
+      (() => {
+        try {
+          return JSON.parse(localStorage.getItem('cinebook_resale_sold') || '[]');
+        } catch {
+          return [];
+        }
+      })()
+    );
+    return [...userResaleListings, ...DEFAULT_RESALE_LISTINGS].map((l) =>
+      soldSet.has(l.id) ? { ...l, status: 'SOLD' as const } : l
+    );
+  });
   const [filterCity, setFilterCity] = useState<string>('All');
   const [purchasingId, setPurchasingId] = useState<string | null>(null);
 
@@ -85,6 +103,25 @@ export const FairExchangeModal: React.FC<FairExchangeModalProps> = ({
   const [waitlistMovie, setWaitlistMovie] = useState('');
   const [waitlistEmail, setWaitlistEmail] = useState(user?.email || '');
   const [waitlistSuccess, setWaitlistSuccess] = useState(false);
+  const [waitlistEntries, setWaitlistEntries] = useState<
+    Array<{ id: string; movie: string; email: string }>
+  >(() => {
+    try {
+      return JSON.parse(localStorage.getItem('cinebook_waitlist') || '[]');
+    } catch {
+      return [];
+    }
+  });
+
+  const availableCities = Array.from(
+    new Set([
+      'All',
+      ...allListings
+        .filter((it) => it.status === 'AVAILABLE')
+        .map((it) => it.city)
+        .filter(Boolean),
+    ])
+  );
 
   const filteredListings = allListings.filter((it) => {
     if (filterCity !== 'All' && it.city !== filterCity) return false;
@@ -95,6 +132,12 @@ export const FairExchangeModal: React.FC<FairExchangeModalProps> = ({
     setPurchasingId(listing.id);
 
     setTimeout(() => {
+      const nextSold = Array.from(new Set([...soldIds, listing.id]));
+      setSoldIds(nextSold);
+      try {
+        localStorage.setItem('cinebook_resale_sold', JSON.stringify(nextSold));
+      } catch {}
+
       // Mark as sold
       setAllListings((prev) =>
         prev.map((l) => (l.id === listing.id ? { ...l, status: 'SOLD' as const } : l))
@@ -159,15 +202,26 @@ export const FairExchangeModal: React.FC<FairExchangeModalProps> = ({
         createdAt: new Date().toISOString(),
       };
 
+      api.saveLocalBooking(newBooking);
       setPurchasingId(null);
       onTicketPurchased(newBooking);
       onClose();
-    }, 1200);
+    }, 500);
   };
 
   const handleJoinWaitlist = (e: React.FormEvent) => {
     e.preventDefault();
     if (!waitlistMovie.trim() || !waitlistEmail.trim()) return;
+    const entry = {
+      id: `wl-${Date.now()}`,
+      movie: waitlistMovie.trim(),
+      email: waitlistEmail.trim(),
+    };
+    const next = [entry, ...waitlistEntries];
+    setWaitlistEntries(next);
+    try {
+      localStorage.setItem('cinebook_waitlist', JSON.stringify(next));
+    } catch {}
     setWaitlistSuccess(true);
     setTimeout(() => {
       setWaitlistSuccess(false);
@@ -176,13 +230,15 @@ export const FairExchangeModal: React.FC<FairExchangeModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop">
+    <div className="modal-overlay" style={{ zIndex: 250 }} onClick={onClose}>
       <div
-        className="modal-container"
+        className="modal-content"
+        onClick={(e) => e.stopPropagation()}
         style={{
           maxWidth: '720px',
           width: '95%',
           maxHeight: '90vh',
+          padding: 0,
           display: 'flex',
           flexDirection: 'column',
           background: 'linear-gradient(135deg, #111827 0%, #030712 100%)',
@@ -318,7 +374,7 @@ export const FairExchangeModal: React.FC<FairExchangeModalProps> = ({
             <div>
               {/* City Filter */}
               <div style={{ display: 'flex', gap: 6, marginBottom: '1rem', overflowX: 'auto' }}>
-                {['All', 'Mumbai', 'Pune', 'Bengaluru', 'Delhi'].map((c) => (
+                {availableCities.map((c) => (
                   <button
                     key={c}
                     onClick={() => setFilterCity(c)}

@@ -15,6 +15,10 @@ import {
 } from 'lucide-react';
 import { Booking, ResaleListing } from '../types';
 import QRCode from 'qrcode';
+import { motion } from 'motion/react';
+import confetti from 'canvas-confetti';
+import { BorderBeam } from '@/components/ui/border-beam';
+import { Shine } from '@/components/animate-ui/primitives/effects/shine';
 
 interface TicketModalProps {
   booking: Booking;
@@ -31,6 +35,20 @@ export const TicketModal: React.FC<TicketModalProps> = ({
   const [secondsLeft, setSecondsLeft] = useState<number>(15);
   const [dynamicToken, setDynamicToken] = useState<string>('');
   const [resaleListed, setResaleListed] = useState<boolean>(false);
+  const [tilt, setTilt] = useState({ rotateX: 0, rotateY: 0, glareX: 50, glareY: 50 });
+
+  useEffect(() => {
+    try {
+      confetti({
+        particleCount: 55,
+        spread: 68,
+        origin: { y: 0.58 },
+        colors: ['#e50914', '#f59e0b', '#38bdf8', '#10b981'],
+      });
+    } catch {
+      // Non-canvas test environments safely ignore confetti
+    }
+  }, [booking.id]);
 
 
   const show = booking.show;
@@ -437,18 +455,47 @@ export const TicketModal: React.FC<TicketModalProps> = ({
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div
-        className="modal-content"
+    <div className="modal-overlay perspective-1400" onClick={onClose}>
+      <motion.div
+        className="modal-content relative"
+        onMouseMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const px = (e.clientX - rect.left) / rect.width;
+          const py = (e.clientY - rect.top) / rect.height;
+          setTilt({
+            rotateX: (0.5 - py) * 7,
+            rotateY: (px - 0.5) * 7,
+            glareX: px * 100,
+            glareY: py * 100,
+          });
+        }}
+        onMouseLeave={() => setTilt({ rotateX: 0, rotateY: 0, glareX: 50, glareY: 50 })}
+        animate={{ rotateX: tilt.rotateX, rotateY: tilt.rotateY }}
+        transition={{ type: 'spring', stiffness: 220, damping: 22 }}
         style={{
-          maxWidth: 680,
+          maxWidth: 700,
           padding: 0,
           overflow: 'hidden',
-          border: '1px solid rgba(229,9,20,0.4)',
-          boxShadow: '0 20px 50px rgba(229,9,20,0.25)',
+          transformStyle: 'preserve-3d',
+          border: '1px solid rgba(229,9,20,0.45)',
+          boxShadow: '0 26px 65px rgba(229,9,20,0.28)',
         }}
         onClick={(e) => e.stopPropagation()}
       >
+        <BorderBeam
+          size={200}
+          duration={7}
+          borderWidth={1.5}
+          colorFrom="#e50914"
+          colorTo="#f59e0b"
+        />
+        <div
+          className="pointer-events-none absolute inset-0 z-20 transition-opacity duration-300"
+          style={{
+            background: `radial-gradient(circle at ${tilt.glareX}% ${tilt.glareY}%, rgba(255,255,255,0.09) 0%, transparent 50%)`,
+          }}
+        />
+        <Shine enableOnHover className="block w-full">
         {/* Banner Header */}
         <div
           style={{
@@ -996,7 +1043,8 @@ export const TicketModal: React.FC<TicketModalProps> = ({
             Done
           </button>
         </div>
-      </div>
+        </Shine>
+      </motion.div>
     </div>
   );
 };

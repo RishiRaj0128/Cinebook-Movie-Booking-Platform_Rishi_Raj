@@ -12,9 +12,25 @@ import { AiSearchBox } from './components/AiSearchBox';
 import { FairExchangeModal } from './components/booking/FairExchangeModal';
 import { GroupBookingModal } from './components/booking/GroupBookingModal';
 import { AIChatDrawer } from './components/ai/AIChatDrawer';
+import { CinemaStageCanvas } from './components/three/CinemaStageCanvas';
 import { Movie, Show, Booking, ResaleListing, GroupBookingSession } from './types';
 import { api } from './services/api';
-import { Film, Filter, Play, CheckCircle, Sparkles } from 'lucide-react';
+import {
+  Film,
+  Filter,
+  Play,
+  CheckCircle,
+  Sparkles,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+} from 'lucide-react';
+import { SparklesText } from '@/components/ui/sparkles-text';
+import { ShimmerButton } from '@/components/ui/shimmer-button';
+import { NumberTicker } from '@/components/ui/number-ticker';
+import { BorderBeam } from '@/components/ui/border-beam';
+import { Shine } from '@/components/animate-ui/primitives/effects/shine';
+import SiriOrb from '@/components/smoothui/siri-orb';
 
 export function App() {
   const [movies, setMovies] = useState<Movie[]>([]);
@@ -25,26 +41,39 @@ export function App() {
   const [selectedCity, setSelectedCity] = useState<string>('All');
 
   const [featuredMovie, setFeaturedMovie] = useState<Movie | null>(null);
+  const [featuredIndex, setFeaturedIndex] = useState<number>(0);
   const [showtimeMovie, setShowtimeMovie] = useState<Movie | null>(null);
   const [selectedShow, setSelectedShow] = useState<Show | null>(null);
-  const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(
-    null
-  );
+  const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
   const [trailerMovie, setTrailerMovie] = useState<Movie | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // New Innovative Features State
+  // Interactive Feature States
   const [showFairExchangeModal, setShowFairExchangeModal] = useState<boolean>(false);
-  const [userResaleListings, setUserResaleListings] = useState<ResaleListing[]>([]);
+  const [userResaleListings, setUserResaleListings] = useState<ResaleListing[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('cinebook_resale_listings') || '[]');
+    } catch {
+      return [];
+    }
+  });
   const [activeGroupSession, setActiveGroupSession] = useState<GroupBookingSession | null>(null);
+  const [searchTerm, setSearchTerm] = useState<string>('');
+  const [visibleCount, setVisibleCount] = useState<number>(20);
 
   const displayedMovies = movies.filter((m) => {
     const matchesLang =
       !selectedLanguage ||
-      (m.language &&
-        m.language.toLowerCase() === selectedLanguage.toLowerCase());
-    return matchesLang;
+      (m.language && m.language.toLowerCase() === selectedLanguage.toLowerCase());
+    const q = searchTerm.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      m.title.toLowerCase().includes(q) ||
+      (m.genre && m.genre.toLowerCase().includes(q));
+    return matchesLang && matchesSearch;
   });
+
+  const visibleMovies = displayedMovies.slice(0, visibleCount);
 
   // Modals
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -80,7 +109,6 @@ export function App() {
           setActiveGroupSession(JSON.parse(stored));
         } catch {}
       } else {
-        // Fallback demo group session if opened on a different machine
         const demoSession: GroupBookingSession = {
           groupId,
           show: {
@@ -103,7 +131,7 @@ export function App() {
               totalColumns: 8,
               theater: {
                 id: 'th-grp',
-                name: 'PVR IMAX Director\'s Cut',
+                name: "PVR IMAX Director's Cut",
                 city: 'Mumbai',
                 address: 'Central Mall, Downtown',
               },
@@ -154,6 +182,7 @@ export function App() {
       setMovies(data);
       if (data.length > 0 && !featuredMovie) {
         setFeaturedMovie(data[0]);
+        setFeaturedIndex(0);
       }
     } catch (err) {
       console.error('Failed to load movies:', err);
@@ -184,10 +213,16 @@ export function App() {
     setShowtimeMovie(movie);
   };
 
+  const cycleFeatured = (dir: number) => {
+    if (movies.length === 0) return;
+    const maxFeatured = Math.min(movies.length, 6);
+    const nextIdx = (featuredIndex + dir + maxFeatured) % maxFeatured;
+    setFeaturedIndex(nextIdx);
+    setFeaturedMovie(movies[nextIdx]);
+  };
+
   return (
-    <div
-      style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}
-    >
+    <div className="relative flex min-h-screen flex-col overflow-x-hidden">
       <Navbar
         selectedCity={selectedCity}
         cities={cities}
@@ -200,168 +235,178 @@ export function App() {
       />
 
       {showSuccessBanner && (
-        <div
-          style={{
-            background: '#10b981',
-            color: 'white',
-            padding: '12px 24px',
-            textAlign: 'center',
-            fontWeight: 600,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 8,
-          }}
-        >
-          <CheckCircle size={20} /> Booking Confirmed! Ticket QR code & receipt
-          sent to your email.
+        <div className="relative z-20 flex items-center justify-center gap-2 bg-emerald-500 px-6 py-3 text-center text-sm font-bold text-white shadow-lg">
+          <CheckCircle size={18} /> Booking Confirmed! Your 3D holographic ticket & QR pass is ready.
         </div>
       )}
 
-      <main
-        style={{
-          flexGrow: 1,
-          padding: '2rem',
-          maxWidth: 1280,
-          margin: '0 auto',
-          width: '100%',
-        }}
-      >
-        {/* Featured Hero Banner */}
+      <main className="relative z-10 mx-auto w-full max-w-[1280px] flex-grow px-4 pb-24 pt-7 sm:px-8">
+        {/* Interactive 3D Hero Stage */}
         {featuredMovie && (
           <div
-            className="hero-banner"
+            className="hero-banner relative"
             style={{
-              backgroundImage: `url(${featuredMovie.backdropUrl || featuredMovie.posterUrl || 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=1200&q=80'})`,
+              backgroundImage: `url(${
+                featuredMovie.backdropUrl ||
+                featuredMovie.posterUrl ||
+                'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=1200&q=80'
+              })`,
             }}
           >
             <div className="hero-overlay" />
-            <div className="hero-content">
-              <div
-                style={{
-                  textTransform: 'uppercase',
-                  letterSpacing: 2,
-                  fontSize: '0.8rem',
-                  color: '#e50914',
-                  fontWeight: 800,
-                  marginBottom: 8,
-                }}
-              >
-                Featured Movie
-              </div>
-              <h1
-                style={{
-                  fontSize: '2.5rem',
-                  fontWeight: 900,
-                  marginBottom: '0.5rem',
-                  lineHeight: 1.1,
-                }}
-              >
-                {featuredMovie.title}
-              </h1>
-              <p
-                style={{
-                  color: '#d1d5db',
-                  fontSize: '0.95rem',
-                  marginBottom: '1.5rem',
-                  display: '-webkit-box',
-                  WebkitLineClamp: 3,
-                  WebkitBoxOrient: 'vertical',
-                  overflow: 'hidden',
-                }}
-              >
-                {featuredMovie.description}
-              </p>
 
-              <div style={{ display: 'flex', gap: 12 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setTrailerMovie(featuredMovie)}
+            {/* Real WebGL Three.js 3D Cinema Stage */}
+            <CinemaStageCanvas className="absolute inset-0 z-[2] hidden md:block" />
+
+            {/* Magic UI BorderBeam */}
+            <BorderBeam
+              size={220}
+              duration={10}
+              borderWidth={1.5}
+              colorFrom="#e50914"
+              colorTo="#f59e0b"
+            />
+
+            <div className="hero-content relative z-10 flex w-full flex-col justify-between gap-6 md:flex-row md:items-end">
+              <div className="max-w-xl">
+                <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1 text-xs font-extrabold uppercase tracking-widest text-red-300 backdrop-blur-md">
+                  <Sparkles size={12} /> Featured 3D Screening
+                </div>
+
+                <SparklesText
+                  className="mb-2 text-3xl font-black leading-tight text-white sm:text-5xl"
+                  colors={{ first: '#e50914', second: '#f59e0b' }}
+                  sparklesCount={8}
                 >
-                  <Play size={16} fill="#ffffff" /> Watch Trailer
-                </button>
-                <button
-                  className="btn btn-primary"
-                  onClick={() => handleSelectMovie(featuredMovie)}
-                >
-                  <Film size={16} /> Book Tickets
-                </button>
+                  {featuredMovie.title}
+                </SparklesText>
+
+                <p className="mb-5 line-clamp-3 text-sm text-slate-300 sm:text-base">
+                  {featuredMovie.description}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <Shine enableOnHover className="rounded-xl">
+                    <button
+                      type="button"
+                      className="btn btn-secondary rounded-xl px-5 py-3 text-sm font-bold backdrop-blur-md"
+                      onClick={() => setTrailerMovie(featuredMovie)}
+                    >
+                      <Play size={16} fill="#ffffff" /> Watch Trailer
+                    </button>
+                  </Shine>
+
+                  <ShimmerButton
+                    onClick={() => handleSelectMovie(featuredMovie)}
+                    shimmerColor="#fecaca"
+                    background="linear-gradient(135deg, #e50914, #b90710)"
+                    borderRadius="12px"
+                    className="px-6 py-3 text-sm font-bold shadow-[0_8px_28px_rgba(229,9,20,0.5)]"
+                  >
+                    <Film size={16} className="mr-2" /> Book 3D Seats
+                  </ShimmerButton>
+
+                  {movies.length > 1 && (
+                    <div className="ml-1 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => cycleFeatured(-1)}
+                        aria-label="Previous featured movie"
+                        className="rounded-full border border-white/15 bg-black/50 p-2 text-slate-200 backdrop-blur-md transition hover:border-white/40 hover:text-white"
+                      >
+                        <ChevronLeft size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => cycleFeatured(1)}
+                        aria-label="Next featured movie"
+                        className="rounded-full border border-white/15 bg-black/50 p-2 text-slate-200 backdrop-blur-md transition hover:border-white/40 hover:text-white"
+                      >
+                        <ChevronRight size={16} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Clean Featured Metadata Pills */}
+              <div className="flex flex-wrap items-center gap-2.5 self-start rounded-full border border-white/15 bg-black/65 px-4 py-2 text-xs font-bold backdrop-blur-xl md:self-end">
+                <span className="flex items-center gap-1.5 whitespace-nowrap text-white">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                  <NumberTicker value={displayedMovies.length || movies.length || 12} className="text-white" /> Movies Live
+                </span>
+                <span className="text-white/25">•</span>
+                <span className="whitespace-nowrap text-amber-300">
+                  <NumberTicker value={Math.max(18, cities.length)} className="text-amber-300" /> Cities
+                </span>
+                <span className="text-white/25">•</span>
+                <span className="whitespace-nowrap text-sky-300">
+                  <NumberTicker value={10} className="text-sky-300" />m Row Lock
+                </span>
               </div>
             </div>
           </div>
         )}
 
-        {/* AI Recommendations */}
-        <AiSearchBox />
-
-        {/* Header & Filters */}
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '1rem',
-            marginBottom: '1.5rem',
+        {/* AI Recommendations Command Box */}
+        <AiSearchBox
+          onSelectMovieTitle={(title) => {
+            const matched = movies.find((m) =>
+              m.title.toLowerCase().includes(title.toLowerCase())
+            );
+            if (matched) handleSelectMovie(matched);
           }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            }}
-          >
-            <h2
-              style={{
-                fontSize: '1.5rem',
-                fontWeight: 800,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
+        />
+
+        {/* Header & Interactive Filters */}
+        <div className="mb-6 flex flex-col gap-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2 text-2xl font-extrabold text-white">
               Now Showing ({displayedMovies.length})
               {selectedGenre && (
-                <span
-                  style={{
-                    fontSize: '0.85rem',
-                    background: 'rgba(229,9,20,0.2)',
-                    color: '#e50914',
-                    padding: '2px 10px',
-                    borderRadius: 12,
-                    fontWeight: 700,
-                  }}
-                >
+                <span className="rounded-full bg-red-500/20 px-3 py-0.5 text-xs font-bold text-red-400">
                   {selectedGenre}
                 </span>
               )}
               {selectedLanguage && (
-                <span
-                  style={{
-                    fontSize: '0.85rem',
-                    background: 'rgba(16,185,129,0.2)',
-                    color: '#10b981',
-                    padding: '2px 10px',
-                    borderRadius: 12,
-                    fontWeight: 700,
-                  }}
-                >
+                <span className="rounded-full bg-emerald-500/20 px-3 py-0.5 text-xs font-bold text-emerald-400">
                   {selectedLanguage}
                 </span>
               )}
             </h2>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Filter size={16} color="#9ca3af" />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search
+                  size={15}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="text"
+                  className="form-input w-48 py-1.5 pl-9 text-sm sm:w-60"
+                  placeholder="Filter by title or genre..."
+                  value={searchTerm}
+                  onChange={(e) => {
+                    setSearchTerm(e.target.value);
+                    setVisibleCount(20);
+                  }}
+                />
+              </div>
+              <Filter size={16} className="text-slate-400" />
               <select
-                className="form-input"
-                style={{ width: 'auto', padding: '6px 12px' }}
+                className="form-input w-auto py-1.5 text-sm"
                 value={selectedGenre}
-                onChange={(e) => setSelectedGenre(e.target.value)}
+                onChange={(e) => {
+                  setSelectedGenre(e.target.value);
+                  setVisibleCount(20);
+                }}
+                aria-label="Filter by genre"
               >
-                <option value="">All Genres</option>
+                <option value="" className="bg-[#0f172a]">
+                  All Genres
+                </option>
                 {genres.map((g) => (
-                  <option key={g} value={g}>
+                  <option key={g} value={g} className="bg-[#0f172a]">
                     {g}
                   </option>
                 ))}
@@ -369,15 +414,8 @@ export function App() {
             </div>
           </div>
 
-          {/* Language & Cinema Industry Filter Pills (Kannada & Malayalam Removed per request) */}
-          <div
-            style={{
-              display: 'flex',
-              gap: 8,
-              overflowX: 'auto',
-              paddingBottom: 4,
-            }}
-          >
+          {/* Language Pills */}
+          <div className="flex gap-2 overflow-x-auto pb-1">
             {[
               { label: '🌏 All Languages', value: '' },
               { label: '🇮🇳 Hindi (Bollywood)', value: 'Hindi' },
@@ -389,23 +427,13 @@ export function App() {
               return (
                 <button
                   key={lang.value}
+                  type="button"
                   onClick={() => setSelectedLanguage(lang.value)}
-                  style={{
-                    padding: '6px 16px',
-                    borderRadius: 20,
-                    fontSize: '0.85rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    border: isActive
-                      ? '1.5px solid #10b981'
-                      : '1px solid rgba(255,255,255,0.1)',
-                    background: isActive
-                      ? 'rgba(16, 185, 129, 0.2)'
-                      : 'rgba(255,255,255,0.03)',
-                    color: isActive ? '#10b981' : '#d1d5db',
-                    transition: 'all 0.2s ease',
-                    whiteSpace: 'nowrap',
-                  }}
+                  className={`whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                    isActive
+                      ? 'border border-emerald-400 bg-emerald-500/20 text-emerald-300 shadow-[0_0_16px_rgba(16,185,129,0.25)]'
+                      : 'border border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
+                  }`}
                 >
                   {lang.label}
                 </button>
@@ -413,33 +441,16 @@ export function App() {
             })}
           </div>
 
-          {/* Interactive Genre Filter Pills Bar */}
-          <div
-            style={{
-              display: 'flex',
-              gap: 8,
-              overflowX: 'auto',
-              paddingBottom: 6,
-            }}
-          >
+          {/* Genre Pills */}
+          <div className="flex gap-2 overflow-x-auto pb-1.5">
             <button
+              type="button"
               onClick={() => setSelectedGenre('')}
-              style={{
-                padding: '6px 16px',
-                borderRadius: 20,
-                fontSize: '0.85rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-                border:
-                  selectedGenre === ''
-                    ? '1.5px solid #e50914'
-                    : '1px solid rgba(255,255,255,0.1)',
-                background:
-                  selectedGenre === '' ? '#e50914' : 'rgba(255,255,255,0.04)',
-                color: '#ffffff',
-                transition: 'all 0.2s ease',
-                whiteSpace: 'nowrap',
-              }}
+              className={`whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                selectedGenre === ''
+                  ? 'border border-[#e50914] bg-[#e50914] text-white shadow-[0_0_18px_rgba(229,9,20,0.45)]'
+                  : 'border border-white/10 bg-white/5 text-slate-300 hover:border-white/25'
+              }`}
             >
               🎬 All Genres
             </button>
@@ -449,23 +460,13 @@ export function App() {
               return (
                 <button
                   key={g}
+                  type="button"
                   onClick={() => setSelectedGenre(isActive ? '' : g)}
-                  style={{
-                    padding: '6px 16px',
-                    borderRadius: 20,
-                    fontSize: '0.85rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    border: isActive
-                      ? '1.5px solid #e50914'
-                      : '1px solid rgba(255,255,255,0.1)',
-                    background: isActive
-                      ? 'rgba(229, 9, 20, 0.25)'
-                      : 'rgba(255,255,255,0.03)',
-                    color: isActive ? '#e50914' : '#d1d5db',
-                    transition: 'all 0.2s ease',
-                    whiteSpace: 'nowrap',
-                  }}
+                  className={`whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                    isActive
+                      ? 'border border-[#e50914] bg-red-500/20 text-red-400'
+                      : 'border border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
+                  }`}
                 >
                   {g}
                 </button>
@@ -474,39 +475,46 @@ export function App() {
           </div>
         </div>
 
-        {/* Movies List */}
+        {/* Movies Grid (paginated cleanly for 60fps smoothness) */}
         {loading ? (
-          <div
-            style={{ padding: '4rem', textAlign: 'center', color: '#9ca3af' }}
-          >
-            Loading movies catalog...
+          <div className="py-16 text-center text-slate-400">
+            Loading 3D cinema catalog...
           </div>
         ) : displayedMovies.length === 0 ? (
-          <div
-            style={{ padding: '4rem', textAlign: 'center', color: '#9ca3af' }}
-          >
-            No movies found for selected filters. Try selecting "All Languages"
-            or "All Genres"!
+          <div className="py-16 text-center text-slate-400">
+            No movies found for selected filters. Try selecting "All Languages" or "All Genres"!
           </div>
         ) : (
-          <div className="movie-grid">
-            {displayedMovies.map((movie) => (
-              <MovieCard
-                key={movie.id}
-                movie={movie}
-                onSelect={handleSelectMovie}
-                onPlayTrailer={(m) => setTrailerMovie(m)}
-              />
-            ))}
-          </div>
+          <>
+            <div className="movie-grid">
+              {visibleMovies.map((movie) => (
+                <MovieCard
+                  key={movie.id}
+                  movie={movie}
+                  onSelect={handleSelectMovie}
+                  onPlayTrailer={(m) => setTrailerMovie(m)}
+                />
+              ))}
+            </div>
+
+            {visibleCount < displayedMovies.length && (
+              <div className="mt-8 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + 20)}
+                  className="btn btn-secondary rounded-full px-6 py-2.5 text-sm font-bold"
+                >
+                  Show More Movies ({displayedMovies.length - visibleCount} remaining)
+                </button>
+              </div>
+            )}
+          </>
         )}
       </main>
 
       {/* Modals */}
       {showAuthModal && <AuthModal onClose={() => setShowAuthModal(false)} />}
-      {showBookingsModal && (
-        <MyBookingsModal onClose={() => setShowBookingsModal(false)} />
-      )}
+      {showBookingsModal && <MyBookingsModal onClose={() => setShowBookingsModal(false)} />}
       {showAdminModal && (
         <AdminDashboardModal
           onClose={() => setShowAdminModal(false)}
@@ -514,15 +522,10 @@ export function App() {
         />
       )}
 
-      {/* In-Site Video Trailer Modal */}
       {trailerMovie && (
-        <TrailerModal
-          movie={trailerMovie}
-          onClose={() => setTrailerMovie(null)}
-        />
+        <TrailerModal movie={trailerMovie} onClose={() => setTrailerMovie(null)} />
       )}
 
-      {/* Showtime Selector Modal */}
       {showtimeMovie && (
         <ShowtimeModal
           movie={showtimeMovie}
@@ -535,7 +538,6 @@ export function App() {
         />
       )}
 
-      {/* Seat Map Modal */}
       {selectedShow && (
         <SeatMapModal
           show={selectedShow}
@@ -550,19 +552,23 @@ export function App() {
         />
       )}
 
-      {/* Ticket Pass Modal with QR Code */}
       {confirmedBooking && (
         <TicketModal
           booking={confirmedBooking}
           onClose={() => setConfirmedBooking(null)}
           onListOnFairExchange={(listing) => {
-            setUserResaleListings((prev) => [listing, ...prev]);
+            setUserResaleListings((prev) => {
+              const next = [listing, ...prev.filter((l) => l.id !== listing.id)];
+              try {
+                localStorage.setItem('cinebook_resale_listings', JSON.stringify(next));
+              } catch {}
+              return next;
+            });
             setShowFairExchangeModal(true);
           }}
         />
       )}
 
-      {/* Fair Exchange Resale & Waitlist Modal */}
       {showFairExchangeModal && (
         <FairExchangeModal
           userResaleListings={userResaleListings}
@@ -575,7 +581,6 @@ export function App() {
         />
       )}
 
-      {/* Shared Group Booking Modal (When opened from link or invitation) */}
       {activeGroupSession && (
         <GroupBookingModal
           session={activeGroupSession}
@@ -589,37 +594,21 @@ export function App() {
           }}
         />
       )}
-      {/* AI Assistant Floating Button */}
+
+      {/* Floating SmoothUI AI Launcher Button */}
       <button
+        type="button"
         onClick={() => setShowAiChatDrawer(true)}
         title="Open AI Concierge"
-        style={{
-          position: 'fixed',
-          bottom: '24px',
-          right: '24px',
-          zIndex: 900,
-          background: 'linear-gradient(135deg, #e50914, #ff5722)',
-          color: '#ffffff',
-          border: 'none',
-          borderRadius: '50px',
-          padding: '12px 20px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          fontWeight: 700,
-          fontSize: '0.9rem',
-          boxShadow: '0 8px 24px rgba(229, 9, 20, 0.45)',
-          cursor: 'pointer',
-          transition: 'transform 0.2s ease, box-shadow 0.2s ease',
-        }}
-        onMouseEnter={(e) => (e.currentTarget.style.transform = 'scale(1.05)')}
-        onMouseLeave={(e) => (e.currentTarget.style.transform = 'scale(1)')}
+        className="fixed bottom-6 right-6 z-[900] flex items-center gap-2.5 rounded-full border border-red-400/40 bg-gradient-to-r from-[#e50914] to-[#b90710] px-4 py-2.5 text-sm font-bold text-white shadow-[0_10px_30px_rgba(229,9,20,0.5)] transition hover:scale-105 hover:shadow-[0_14px_36px_rgba(229,9,20,0.65)]"
       >
-        <Sparkles size={18} />
+        <SiriOrb
+          size="22px"
+          colors={{ c1: '#ffffff', c2: '#fde047', c3: '#38bdf8', c4: '#fecaca' }}
+        />
         <span>Ask AI</span>
       </button>
 
-      {/* AI Concierge Slide-out Drawer */}
       <AIChatDrawer
         isOpen={showAiChatDrawer}
         onClose={() => setShowAiChatDrawer(false)}
