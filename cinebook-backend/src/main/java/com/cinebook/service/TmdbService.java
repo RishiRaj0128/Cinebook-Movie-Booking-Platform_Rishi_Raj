@@ -63,14 +63,15 @@ public class TmdbService {
         WebClient client = WebClient.create(baseUrl);
 
         int pagesToFetch = Math.max(1, maxPages);
+        String todayStr = LocalDate.now().toString();
         List<String> baseEndpoints = List.of(
-            "/movie/popular?api_key=" + apiKey,
-            "/discover/movie?api_key=" + apiKey + "&region=IN&with_original_language=hi&sort_by=popularity.desc",
-            "/discover/movie?api_key=" + apiKey + "&region=IN&with_original_language=te&sort_by=popularity.desc",
-            "/discover/movie?api_key=" + apiKey + "&region=IN&with_original_language=ta&sort_by=popularity.desc",
-            "/discover/movie?api_key=" + apiKey + "&region=IN&with_original_language=kn&sort_by=popularity.desc",
-            "/discover/movie?api_key=" + apiKey + "&region=IN&with_original_language=ml&sort_by=popularity.desc",
-            "/discover/movie?api_key=" + apiKey + "&region=IN&sort_by=popularity.desc"
+            "/movie/now_playing?api_key=" + apiKey + "&region=IN",
+            "/discover/movie?api_key=" + apiKey + "&region=IN&with_original_language=hi&sort_by=popularity.desc&release_date.lte=" + todayStr,
+            "/discover/movie?api_key=" + apiKey + "&region=IN&with_original_language=te&sort_by=popularity.desc&release_date.lte=" + todayStr,
+            "/discover/movie?api_key=" + apiKey + "&region=IN&with_original_language=ta&sort_by=popularity.desc&release_date.lte=" + todayStr,
+            "/discover/movie?api_key=" + apiKey + "&region=IN&with_original_language=kn&sort_by=popularity.desc&release_date.lte=" + todayStr,
+            "/discover/movie?api_key=" + apiKey + "&region=IN&with_original_language=ml&sort_by=popularity.desc&release_date.lte=" + todayStr,
+            "/discover/movie?api_key=" + apiKey + "&region=IN&sort_by=popularity.desc&release_date.lte=" + todayStr
         );
 
         for (int page = 1; page <= pagesToFetch; page++) {
@@ -131,8 +132,16 @@ public class TmdbService {
         String backdropPath = json.optString("backdrop_path", null);
         double voteAverage = json.optDouble("vote_average", 7.0);
         int voteCount = json.optInt("vote_count", 0);
-        String releaseDateStr = json.optString("release_date", LocalDate.now().toString());
-        if (releaseDateStr.isBlank()) releaseDateStr = LocalDate.now().toString();
+        String releaseDateStr = json.optString("release_date", "");
+        if (releaseDateStr.isBlank()) {
+            log.debug("Skipping unreleased TMDB movie ID {} (missing release_date)", tmdbId);
+            return null;
+        }
+        LocalDate parsedReleaseDate = LocalDate.parse(releaseDateStr);
+        if (parsedReleaseDate.isAfter(LocalDate.now())) {
+            log.debug("Skipping unreleased TMDB movie ID {} (release_date={})", tmdbId, parsedReleaseDate);
+            return null;
+        }
 
         String origLangCode = json.optString("original_language", "en");
         String language = switch (origLangCode.toLowerCase()) {

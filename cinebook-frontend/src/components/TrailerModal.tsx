@@ -1,6 +1,7 @@
 import React from 'react';
-import { X, Film, Star, ExternalLink } from 'lucide-react';
+import { X, Film, Star, ExternalLink, Play } from 'lucide-react';
 import { Movie } from '../types';
+import { sanitizePosterUrl } from '@/lib/utils';
 
 interface TrailerModalProps {
   movie: Movie;
@@ -58,7 +59,7 @@ export const TrailerModal: React.FC<TrailerModalProps> = ({
 
   const embedUrl = videoId
     ? `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1`
-    : `https://www.youtube-nocookie.com/embed?listType=search&list=${encodeURIComponent(movie.title + ' official trailer')}&autoplay=1`;
+    : null;
 
   const directWatchUrl = videoId
     ? `https://www.youtube.com/watch?v=${videoId}`
@@ -189,20 +190,59 @@ export const TrailerModal: React.FC<TrailerModalProps> = ({
             border: '1px solid rgba(255,255,255,0.05)',
           }}
         >
-          <iframe
-            src={embedUrl}
-            title={`${movie.title} Official Trailer`}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              height: '100%',
-              border: 0,
-            }}
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            allowFullScreen
-          />
+          {embedUrl ? (
+            <iframe
+              src={embedUrl}
+              title={`${movie.title} Official Trailer`}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                height: '100%',
+                border: 0,
+              }}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+            />
+          ) : (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '2rem',
+                textAlign: 'center',
+                backgroundImage: `linear-gradient(to top, rgba(6,7,11,0.94), rgba(6,7,11,0.68)), url(${sanitizePosterUrl(
+                  movie.backdropUrl || movie.posterUrl
+                )})`,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+              }}
+            >
+              <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full border border-red-500/50 bg-red-500/20 text-red-400">
+                <Play size={26} fill="currentColor" />
+              </div>
+              <h4 className="mb-1.5 text-lg font-extrabold text-white">
+                In-App Embed Unavailable for This Title
+              </h4>
+              <p className="mb-5 max-w-md text-xs leading-relaxed text-slate-300">
+                No direct YouTube trailer key was provided in the catalog feed for{' '}
+                <strong>{movie.title}</strong>. Watch the official trailer directly on YouTube below.
+              </p>
+              <a
+                href={directWatchUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-primary rounded-full px-5 py-2.5 text-sm font-bold"
+              >
+                <ExternalLink size={15} /> Watch Trailer on YouTube
+              </a>
+            </div>
+          )}
         </div>
 
         {/* Video Fallback Toolbar */}

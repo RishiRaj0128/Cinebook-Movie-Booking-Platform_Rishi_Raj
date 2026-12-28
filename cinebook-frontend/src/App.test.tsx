@@ -6,6 +6,7 @@ import { AuthProvider } from './context/AuthContext';
 import { MovieCard } from './components/MovieCard';
 import { AiSearchBox } from './components/AiSearchBox';
 import { SeatMapModal } from './components/SeatMapModal';
+import { TrailerModal } from './components/TrailerModal';
 import { FairExchangeModal } from './components/booking/FairExchangeModal';
 import { GroupBookingModal } from './components/booking/GroupBookingModal';
 import { api, BackendStatus } from './services/api';
@@ -222,5 +223,18 @@ describe('CineBook 3D UI Suite', () => {
     expect(fxContainer.querySelectorAll('.fx-particle-dot').length).toBe(6);
     expect(fxContainer.querySelectorAll('.fx-glass-shard').length).toBe(6);
     expect(screen.getByText('Ink Story')).toBeInTheDocument();
+  });
+
+  it('renders graceful YouTube link fallback instead of broken listType=search iframe when trailerUrl is missing', () => {
+    const noTrailerMovie: Movie = {
+      ...SAMPLE_MOVIE,
+      title: 'Regional Indie Release',
+      trailerUrl: undefined,
+    };
+    const { container } = render(
+      <TrailerModal movie={noTrailerMovie} onClose={vi.fn()} />
+    );
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(screen.getByText(/Watch Trailer on YouTube/i)).toBeInTheDocument();
   });
 });
