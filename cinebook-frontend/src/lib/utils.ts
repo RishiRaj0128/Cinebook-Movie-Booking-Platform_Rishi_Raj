@@ -8,36 +8,49 @@ export function cn(...inputs: ClassValue[]) {
 const FALLBACK_POSTER_URL =
   'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?w=500&q=80';
 
-const ALLOWED_POSTER_ORIGINS: Record<string, string> = {
-  'image.tmdb.org': 'https://image.tmdb.org',
-  'images.unsplash.com': 'https://images.unsplash.com',
-  'm.media-amazon.com': 'https://m.media-amazon.com',
-  'placehold.co': 'https://placehold.co',
-};
+const ALLOWED_POSTER_BASES = [
+  'https://image.tmdb.org/',
+  'https://images.unsplash.com/',
+  'https://m.media-amazon.com/',
+  'https://placehold.co/',
+] as const;
+
+const SAFE_PATH_REGEX = /^\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/;
 
 /**
  * Normalizes and validates external movie poster URLs against an explicit allowlist.
- * Reconstructs URLs from constant origins so DOM taint cannot propagate to img[src].
+ * Reconstructs URLs from constant origins and validated path segments without dynamic query parameters.
  */
 export function sanitizePosterUrl(rawUrl?: string | null): string {
   if (!rawUrl || typeof rawUrl !== 'string') {
     return FALLBACK_POSTER_URL;
   }
-  const trimmed = rawUrl.trim();
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-    const safePath = trimmed.replace(/[^\w\-./?=&%]/g, '');
-    return safePath || FALLBACK_POSTER_URL;
-  }
   try {
-    const parsed = new URL(trimmed);
-    const baseOrigin =
-      parsed.protocol === 'https:'
-        ? ALLOWED_POSTER_ORIGINS[parsed.hostname.toLowerCase()]
-        : undefined;
-    if (!baseOrigin) {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') {
       return FALLBACK_POSTER_URL;
     }
-    return new URL(parsed.pathname + parsed.search, baseOrigin).toString();
+    const base = ALLOWED_POSTER_BASES.find(
+      (originBase) => parsed.origin + '/' === originBase
+    );
+    const pathMatch = SAFE_PATH_REGEX.exec(parsed.pathname);
+    if (!base || !pathMatch || pathMatch[0].includes('..')) {
+      return FALLBACK_POSTER_URL;
+    }
+    const cleanRelative = pathMatch[0].slice(1);
+    const rebuilt =
+      base === 'https://images.unsplash.com/'
+        ? `${base}${cleanRelative}?w=500&q=80`
+        : `${base}${cleanRelative}`;
+    if (
+      rebuilt.startsWith('https://image.tmdb.org/') ||
+      rebuilt.startsWith('https://images.unsplash.com/') ||
+      rebuilt.startsWith('https://m.media-amazon.com/') ||
+      rebuilt.startsWith('https://placehold.co/')
+    ) {
+      return rebuilt;
+    }
+    return FALLBACK_POSTER_URL;
   } catch {
     return FALLBACK_POSTER_URL;
   }
