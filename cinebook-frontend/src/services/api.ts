@@ -15,6 +15,63 @@ const API_BASE =
   import.meta.env.VITE_API_BASE_URL ||
   'https://cinebook-movie-booking-platform-rishi-raj.onrender.com/api';
 
+export type BackendStatus = 'idle' | 'waking' | 'ready' | 'offline';
+type StatusListener = (status: BackendStatus) => void;
+
+const statusListeners = new Set<StatusListener>();
+let currentBackendStatus: BackendStatus = 'idle';
+let lastCatalogFromFallback = false;
+
+function setBackendStatus(next: BackendStatus) {
+  if (currentBackendStatus === next) return;
+  currentBackendStatus = next;
+  statusListeners.forEach((cb) => cb(next));
+}
+
+function isTestMode(): boolean {
+  return typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test';
+}
+
+/**
+ * Fetches an idempotent GET endpoint with bounded backoff retries on Render cold-start statuses (502/503/504/abort).
+ */
+async function fetchWithColdStartRetry(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 25000,
+  maxAttempts = 3
+): Promise<Response> {
+  if (isTestMode()) {
+    return fetch(url, init);
+  }
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { ...init, signal: controller.signal });
+      clearTimeout(timer);
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts) {
+        setBackendStatus('waking');
+        await new Promise((r) => setTimeout(r, attempt * 3500));
+        continue;
+      }
+      if (res.ok) {
+        setBackendStatus('ready');
+      }
+      return res;
+    } catch (err) {
+      clearTimeout(timer);
+      lastError = err;
+      if (attempt < maxAttempts) {
+        setBackendStatus('waking');
+        await new Promise((r) => setTimeout(r, attempt * 3500));
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Backend wake-up request failed');
+}
+
 function getHeaders(): HeadersInit {
   const token = localStorage.getItem('token');
   const headers: Record<string, string> = {
@@ -62,6 +119,18 @@ async function handleResponse<T>(res: Response): Promise<T> {
 }
 
 export const api = {
+  onBackendStatusChange(listener: StatusListener): () => void {
+    statusListeners.add(listener);
+    listener(currentBackendStatus);
+    return () => {
+      statusListeners.delete(listener);
+    };
+  },
+
+  wasLastCatalogFallback(): boolean {
+    return lastCatalogFromFallback;
+  },
+
   // Auth
   async register(data: any): Promise<AuthResponse> {
     const res = await fetch(`${API_BASE}/auth/register`, {
@@ -86,23 +155,26 @@ export const api = {
     const params = new URLSearchParams();
     if (genre) params.append('genre', genre);
     if (language) params.append('language', language);
+    lastCatalogFromFallback = false;
 
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const timeoutId = setTimeout(() => controller.abort(), isTestMode() ? 500 : 3500);
       const res = await fetch(`${API_BASE}/movies?${params.toString()}`, {
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
       const data = await handleResponse<Movie[]>(res);
       if (data && data.length > 0) {
+        setBackendStatus('ready');
         try {
           localStorage.setItem('cinebook_cached_movies', JSON.stringify(data));
         } catch {}
         return data;
       }
     } catch {
-      // Backend cold starting or offline
+      // Backend cold starting or offline; fall back immediately for instant paint
+      lastCatalogFromFallback = true;
     }
 
     // Try cached movies from previous load
@@ -133,6 +205,32 @@ export const api = {
         (m) => m.language.toLowerCase() === language.toLowerCase()
       );
     return fallback;
+  },
+
+  /**
+   * Performs a single background wake-up sync (up to ~65s total) when initial getMovies() hit a cold start.
+   * Does not loop after success/failure.
+   */
+  async hydrateLiveMovies(genre?: string, language?: string): Promise<Movie[] | null> {
+    const params = new URLSearchParams();
+    if (genre) params.append('genre', genre);
+    if (language) params.append('language', language);
+    setBackendStatus('waking');
+    try {
+      const res = await fetchWithColdStartRetry(`${API_BASE}/movies?${params.toString()}`, {}, 65000, 2);
+      const data = await handleResponse<Movie[]>(res);
+      if (data && data.length > 0) {
+        lastCatalogFromFallback = false;
+        setBackendStatus('ready');
+        try {
+          localStorage.setItem('cinebook_cached_movies', JSON.stringify(data));
+        } catch {}
+        return data;
+      }
+    } catch {
+      setBackendStatus('offline');
+    }
+    return null;
   },
 
   async getMovieById(id: string): Promise<Movie> {
@@ -176,29 +274,29 @@ export const api = {
   // Theaters & Shows
   async getTheaters(city?: string): Promise<Theater[]> {
     const params = city ? `?city=${encodeURIComponent(city)}` : '';
-    const res = await fetch(`${API_BASE}/theaters${params}`);
+    const res = await fetchWithColdStartRetry(`${API_BASE}/theaters${params}`);
     return handleResponse<Theater[]>(res);
   },
 
   async getCities(): Promise<string[]> {
-    const res = await fetch(`${API_BASE}/theaters/cities`);
+    const res = await fetchWithColdStartRetry(`${API_BASE}/theaters/cities`);
     return handleResponse<string[]>(res);
   },
 
   async getShows(movieId: string, date: string): Promise<Show[]> {
-    const res = await fetch(
+    const res = await fetchWithColdStartRetry(
       `${API_BASE}/shows?movieId=${movieId}&date=${date}`
     );
     return handleResponse<Show[]>(res);
   },
 
   async getShowById(id: string): Promise<Show> {
-    const res = await fetch(`${API_BASE}/shows/${id}`);
+    const res = await fetchWithColdStartRetry(`${API_BASE}/shows/${id}`);
     return handleResponse<Show>(res);
   },
 
   async getSeatMap(showId: string): Promise<ShowSeat[]> {
-    const res = await fetch(`${API_BASE}/shows/${showId}/seats`);
+    const res = await fetchWithColdStartRetry(`${API_BASE}/shows/${showId}/seats`);
     return handleResponse<ShowSeat[]>(res);
   },
 

@@ -14,7 +14,7 @@ import { GroupBookingModal } from './components/booking/GroupBookingModal';
 import { AIChatDrawer } from './components/ai/AIChatDrawer';
 import { CinemaStageCanvas } from './components/three/CinemaStageCanvas';
 import { Movie, Show, Booking, ResaleListing, GroupBookingSession } from './types';
-import { api } from './services/api';
+import { api, BackendStatus } from './services/api';
 import {
   Film,
   Filter,
@@ -24,6 +24,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Search,
+  Loader2,
 } from 'lucide-react';
 import { SparklesText } from '@/components/ui/sparkles-text';
 import { ShimmerButton } from '@/components/ui/shimmer-button';
@@ -81,12 +82,36 @@ export function App() {
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showSuccessBanner, setShowSuccessBanner] = useState(false);
   const [showAiChatDrawer, setShowAiChatDrawer] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>('idle');
 
   useEffect(() => {
-    fetchMovies();
+    const unsubscribe = api.onBackendStatusChange(setBackendStatus);
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadCatalog = async () => {
+      await fetchMovies();
+      if (!cancelled && api.wasLastCatalogFallback()) {
+        const liveMovies = await api.hydrateLiveMovies(selectedGenre || undefined);
+        if (!cancelled && liveMovies && liveMovies.length > 0) {
+          setMovies(liveMovies);
+          setFeaturedMovie((prev) => prev || liveMovies[0]);
+          fetchGenres();
+          fetchCities();
+        }
+      }
+    };
+    loadCatalog();
     fetchGenres();
     fetchCities();
     checkTicketUrlQuery();
+    return () => {
+      cancelled = true;
+    };
   }, [selectedGenre]);
 
   const checkTicketUrlQuery = async () => {
@@ -237,6 +262,16 @@ export function App() {
       {showSuccessBanner && (
         <div className="relative z-20 flex items-center justify-center gap-2 bg-emerald-500 px-6 py-3 text-center text-sm font-bold text-white shadow-lg">
           <CheckCircle size={18} /> Booking Confirmed! Your 3D holographic ticket & QR pass is ready.
+        </div>
+      )}
+
+      {backendStatus === 'waking' && (
+        <div
+          role="status"
+          className="relative z-20 flex items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-500/15 px-6 py-2 text-center text-xs font-semibold text-amber-200 backdrop-blur-md"
+        >
+          <Loader2 size={14} className="animate-spin text-amber-300" />
+          Waking live booking &amp; AI server (cold start ~30s) — browsing instant catalog while live seats sync...
         </div>
       )}
 

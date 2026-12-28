@@ -8,6 +8,7 @@ import { AiSearchBox } from './components/AiSearchBox';
 import { SeatMapModal } from './components/SeatMapModal';
 import { FairExchangeModal } from './components/booking/FairExchangeModal';
 import { GroupBookingModal } from './components/booking/GroupBookingModal';
+import { api, BackendStatus } from './services/api';
 import { Movie, Show, GroupBookingSession } from './types';
 
 const SAMPLE_MOVIE: Movie = {
@@ -172,5 +173,25 @@ describe('CineBook 3D UI Suite', () => {
     expect(screen.getByText(/Split & Hold with Friends/i)).toBeInTheDocument();
     expect(screen.getByText(/SEATS STATUS \(1\/2 PAID\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Settle Remaining/i)).toBeInTheDocument();
+  });
+
+  it('hydrates live catalog and updates BackendStatus from waking to ready cleanly', async () => {
+    const statuses: BackendStatus[] = [];
+    const unsubscribe = api.onBackendStatusChange((s) => statuses.push(s));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: [SAMPLE_MOVIE] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    const live = await api.hydrateLiveMovies();
+    expect(live).toHaveLength(1);
+    expect(live?.[0].title).toBe('Interstellar');
+    expect(statuses).toContain('waking');
+    expect(statuses).toContain('ready');
+
+    fetchSpy.mockRestore();
+    unsubscribe();
   });
 });
