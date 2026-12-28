@@ -32,6 +32,12 @@ import { NumberTicker } from '@/components/ui/number-ticker';
 import { BorderBeam } from '@/components/ui/border-beam';
 import { Shine } from '@/components/animate-ui/primitives/effects/shine';
 import SiriOrb from '@/components/smoothui/siri-orb';
+import {
+  SunsetScrollBackdrop,
+  FlashlightOverlay,
+  ParticleText,
+  InkReveal,
+} from './components/fx/CinematicEffects';
 
 export function App() {
   const [movies, setMovies] = useState<Movie[]>([]);
@@ -83,6 +89,7 @@ export function App() {
   const [showSuccessBanner, setShowSuccessBanner] = useState(false);
   const [showAiChatDrawer, setShowAiChatDrawer] = useState(false);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>('idle');
+  const [flashlightMode, setFlashlightMode] = useState(false);
 
   useEffect(() => {
     const unsubscribe = api.onBackendStatusChange(setBackendStatus);
@@ -248,6 +255,9 @@ export function App() {
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-x-hidden">
+      <SunsetScrollBackdrop />
+      <FlashlightOverlay active={flashlightMode} />
+
       <Navbar
         selectedCity={selectedCity}
         cities={cities}
@@ -257,6 +267,8 @@ export function App() {
         onOpenAdmin={() => setShowAdminModal(true)}
         onOpenFairExchange={() => setShowFairExchangeModal(true)}
         onOpenAiChat={() => setShowAiChatDrawer(true)}
+        flashlightMode={flashlightMode}
+        onToggleFlashlight={() => setFlashlightMode((prev) => !prev)}
       />
 
       {showSuccessBanner && (
@@ -275,7 +287,7 @@ export function App() {
         </div>
       )}
 
-      <main className="relative z-10 mx-auto w-full max-w-[1280px] flex-grow px-4 pb-24 pt-7 sm:px-8">
+      <main className="silk-page-enter relative z-10 mx-auto w-full max-w-[1280px] flex-grow px-4 pb-24 pt-7 sm:px-8">
         {/* Interactive 3D Hero Stage */}
         {featuredMovie && (
           <div
@@ -308,17 +320,21 @@ export function App() {
                   <Sparkles size={12} /> Featured 3D Screening
                 </div>
 
-                <SparklesText
-                  className="mb-2 text-3xl font-black leading-tight text-white sm:text-5xl"
-                  colors={{ first: '#e50914', second: '#f59e0b' }}
-                  sparklesCount={8}
-                >
-                  {featuredMovie.title}
-                </SparklesText>
+                <ParticleText>
+                  <SparklesText
+                    className="mb-2 text-3xl font-black leading-tight text-white sm:text-5xl"
+                    colors={{ first: '#e50914', second: '#f59e0b' }}
+                    sparklesCount={8}
+                  >
+                    {featuredMovie.title}
+                  </SparklesText>
+                </ParticleText>
 
-                <p className="mb-5 line-clamp-3 text-sm text-slate-300 sm:text-base">
-                  {featuredMovie.description}
-                </p>
+                <InkReveal revealKey={featuredMovie.id}>
+                  <p className="mb-5 line-clamp-3 text-sm text-slate-300 sm:text-base">
+                    {featuredMovie.description}
+                  </p>
+                </InkReveal>
 
                 <div className="flex flex-wrap items-center gap-3">
                   <Shine enableOnHover className="rounded-xl">
@@ -365,7 +381,7 @@ export function App() {
               </div>
 
               {/* Clean Featured Metadata Pills */}
-              <div className="flex flex-wrap items-center gap-2.5 self-start rounded-full border border-white/15 bg-black/65 px-4 py-2 text-xs font-bold backdrop-blur-xl md:self-end">
+              <div className="liquid-glass flex flex-wrap items-center gap-2.5 self-start rounded-full px-4 py-2 text-xs font-bold md:self-end">
                 <span className="flex items-center gap-1.5 whitespace-nowrap text-white">
                   <span className="h-2 w-2 rounded-full bg-emerald-400" />
                   <NumberTicker value={displayedMovies.length || movies.length || 12} className="text-white" /> Movies Live
@@ -397,7 +413,7 @@ export function App() {
         <div className="mb-6 flex flex-col gap-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="flex items-center gap-2 text-2xl font-extrabold text-white">
-              Now Showing ({displayedMovies.length})
+              <ParticleText>Now Showing ({displayedMovies.length})</ParticleText>
               {selectedGenre && (
                 <span className="rounded-full bg-red-500/20 px-3 py-0.5 text-xs font-bold text-red-400">
                   {selectedGenre}

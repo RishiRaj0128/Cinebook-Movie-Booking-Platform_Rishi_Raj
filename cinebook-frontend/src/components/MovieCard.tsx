@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Star, Clock, Ticket, Play } from 'lucide-react';
 import { Movie } from '../types';
 import { BorderBeam } from '@/components/ui/border-beam';
+import { PondRippleLayer, usePondRipple } from './fx/CinematicEffects';
 
 interface MovieCardProps {
   movie: Movie;
@@ -15,14 +16,19 @@ export const MovieCard: React.FC<MovieCardProps> = ({
   onPlayTrailer,
 }) => {
   const [hovered, setHovered] = useState(false);
+  const { ripples, triggerRipple } = usePondRipple();
 
   return (
     <div
       className="movie-card group relative overflow-hidden border border-white/10 bg-gradient-to-b from-slate-900/90 to-[#090b12]/95 shadow-[0_12px_28px_rgba(0,0,0,0.45)] transition-transform duration-200 ease-out hover:-translate-y-1.5 hover:border-red-500/45 hover:shadow-[0_18px_36px_rgba(229,9,20,0.18)]"
-      onClick={() => onSelect(movie)}
+      onClick={(e) => {
+        triggerRipple(e);
+        onSelect(movie);
+      }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
+      <PondRippleLayer ripples={ripples} />
       {hovered && (
         <BorderBeam
           size={110}

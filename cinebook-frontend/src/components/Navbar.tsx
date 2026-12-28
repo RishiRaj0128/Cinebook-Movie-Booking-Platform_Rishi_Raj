@@ -1,5 +1,5 @@
 import React from 'react';
-import { Film, User, LogOut, Ticket, MapPin, PlusCircle, Repeat } from 'lucide-react';
+import { Film, User, LogOut, Ticket, MapPin, PlusCircle, Repeat, Flashlight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import SiriOrb from '@/components/smoothui/siri-orb';
 import { ShimmerButton } from '@/components/ui/shimmer-button';
@@ -14,6 +14,8 @@ interface NavbarProps {
   onOpenAdmin: () => void;
   onOpenFairExchange: () => void;
   onOpenAiChat?: () => void;
+  flashlightMode?: boolean;
+  onToggleFlashlight?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -25,11 +27,13 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAdmin,
   onOpenFairExchange,
   onOpenAiChat,
+  flashlightMode = false,
+  onToggleFlashlight,
 }) => {
   const { user, logout, isAdmin } = useAuth();
 
   return (
-    <header className="navbar shadow-[0_12px_40px_rgba(0,0,0,0.45)]">
+    <header className="navbar liquid-glass shadow-[0_12px_40px_rgba(0,0,0,0.45)]">
       <div className="flex flex-wrap items-center gap-4">
         <Shine enableOnHover loop className="rounded-xl">
           <a href="/" className="brand-logo px-1">
@@ -121,6 +125,23 @@ export const Navbar: React.FC<NavbarProps> = ({
             </span>
           </button>
         </Shine>
+
+        {onToggleFlashlight && (
+          <button
+            type="button"
+            onClick={onToggleFlashlight}
+            aria-pressed={flashlightMode}
+            title="Toggle Theatre Usher Flashlight Mode"
+            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+              flashlightMode
+                ? 'border-amber-400/70 bg-amber-400/20 text-amber-200 shadow-[0_0_16px_rgba(245,158,11,0.35)]'
+                : 'border-white/15 bg-white/5 text-slate-300 hover:border-white/30 hover:text-white'
+            }`}
+          >
+            <Flashlight size={14} />
+            <span>{flashlightMode ? 'Torch On' : 'Torch'}</span>
+          </button>
+        )}
 
         {isAdmin && (
           <button
