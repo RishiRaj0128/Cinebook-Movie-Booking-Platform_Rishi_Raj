@@ -3,6 +3,7 @@ package com.cinebook.client;
 import com.cinebook.domain.entity.Movie;
 import com.cinebook.domain.repository.MovieRepository;
 import com.cinebook.dto.ai.*;
+import com.cinebook.service.RecommendationService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -27,15 +28,18 @@ public class AiServiceClient {
 
     private final RestClient restClient;
     private final MovieRepository movieRepository;
+    private final RecommendationService recommendationService;
     private final String internalApiKey;
 
     public AiServiceClient(
             @Value("${cinebook.ai-service.url:http://localhost:8000}") String aiServiceUrl,
             @Value("${cinebook.ai-service.timeout-ms:8000}") int timeoutMs,
             @Value("${cinebook.ai-service.api-key:cinebook-internal-secret-key-change-in-production}") String internalApiKey,
-            MovieRepository movieRepository) {
+            MovieRepository movieRepository,
+            RecommendationService recommendationService) {
 
         this.movieRepository = movieRepository;
+        this.recommendationService = recommendationService;
         this.internalApiKey = internalApiKey;
 
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
@@ -123,14 +127,14 @@ public class AiServiceClient {
     }
 
     private AiChatResponse fallbackChat(AiChatRequest request) {
-        List<Movie> active = movieRepository.findByIsActiveTrueOrderByReleaseDateDesc();
-        String topTitles = active.stream().limit(3).map(Movie::getTitle).collect(Collectors.joining(", "));
+        String message = request.getMessage() != null ? request.getMessage() : "";
+        String content = recommendationService.recommendMovies(message);
 
         return AiChatResponse.builder()
                 .sessionId(request.getSessionId() != null ? request.getSessionId() : UUID.randomUUID())
                 .messageId(UUID.randomUUID())
                 .role("assistant")
-                .content("I am currently operating in resilient offline mode. Based on our catalog, I recommend exploring top titles like " + topTitles + ".")
+                .content(content)
                 .toolCalls(Collections.emptyList())
                 .recommendedMovies(Collections.emptyList())
                 .createdAt(java.time.Instant.now().toString())
