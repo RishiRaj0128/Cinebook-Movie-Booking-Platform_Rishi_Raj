@@ -36,6 +36,7 @@ export const TicketModal: React.FC<TicketModalProps> = ({
   const [secondsLeft, setSecondsLeft] = useState<number>(15);
   const [dynamicToken, setDynamicToken] = useState<string>('');
   const [resaleListed, setResaleListed] = useState<boolean>(false);
+  const [burningPass, setBurningPass] = useState<boolean>(false);
   const [tilt, setTilt] = useState({ rotateX: 0, rotateY: 0, glareX: 50, glareY: 50 });
 
   useEffect(() => {
@@ -426,7 +427,7 @@ export const TicketModal: React.FC<TicketModalProps> = ({
     }, 250);
   };
   const handleListForResale = () => {
-    if (resaleListed) return;
+    if (resaleListed || burningPass) return;
     const listing: ResaleListing = {
       id: `resale-${booking.id}`,
       originalBookingId: booking.id,
@@ -446,16 +447,20 @@ export const TicketModal: React.FC<TicketModalProps> = ({
         'https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=400&q=80',
     };
 
-    setResaleListed(true);
-    if (onListOnFairExchange) {
-      onListOnFairExchange(listing);
-    }
+    setBurningPass(true);
+    window.setTimeout(() => {
+      setBurningPass(false);
+      setResaleListed(true);
+      if (onListOnFairExchange) {
+        onListOnFairExchange(listing);
+      }
+    }, 680);
   };
 
   return (
     <div className="modal-overlay perspective-1400" onClick={onClose}>
       <motion.div
-        className="modal-content relative"
+        className={`modal-content silk-page-enter relative ${burningPass ? 'paper-burn-active' : ''}`}
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           const px = (e.clientX - rect.left) / rect.width;

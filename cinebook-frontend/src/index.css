@@ -486,3 +486,288 @@
 .animate-spin-around {
   animation: spin-around calc(var(--speed, 3s) * 2) infinite linear;
 }
+
+/* ===== 10 Signature Cinema Effects ===== */
+
+/* 1. Sunset Scroll Atmospheric Backdrop */
+.fx-sunset-scroll {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background:
+    radial-gradient(
+      900px 480px at calc(18% + var(--sunset-progress, 0) * 62%) calc(12% + var(--sunset-progress, 0) * 58%),
+      rgba(245, 158, 11, calc(0.14 - var(--sunset-progress, 0) * 0.08)),
+      transparent 65%
+    ),
+    radial-gradient(
+      1100px 560px at 82% calc(22% + var(--sunset-progress, 0) * 45%),
+      rgba(229, 9, 20, calc(0.16 - var(--sunset-progress, 0) * 0.06)),
+      rgba(124, 58, 237, calc(var(--sunset-progress, 0) * 0.14)),
+      transparent 72%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(245, 158, 11, calc((1 - var(--sunset-progress, 0)) * 0.04)) 0%,
+      rgba(2, 132, 199, calc(var(--sunset-progress, 0) * 0.12)) 100%
+    );
+  transition: opacity 0.25s ease;
+}
+
+/* 2. Flashlight Mode Spotlight Overlay */
+.fx-flashlight-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 190;
+  pointer-events: none;
+  background: radial-gradient(
+    235px circle at var(--torch-x, 50vw) var(--torch-y, 40vh),
+    rgba(253, 224, 71, 0.05) 0%,
+    rgba(2, 4, 10, 0.35) 48%,
+    rgba(2, 4, 10, 0.88) 78%,
+    rgba(2, 4, 10, 0.95) 100%
+  );
+  transition: opacity 0.2s ease;
+}
+
+/* 3. Liquid Glass Refraction Surfaces */
+.liquid-glass {
+  position: relative;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.11),
+    rgba(15, 23, 42, 0.62) 45%,
+    rgba(255, 255, 255, 0.05)
+  );
+  backdrop-filter: blur(22px) saturate(168%);
+  -webkit-backdrop-filter: blur(22px) saturate(168%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+.liquid-glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.14) 46%,
+    transparent 70%
+  );
+  opacity: 0.45;
+  transform: translateX(-35%);
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s ease;
+}
+
+.liquid-glass:hover::after {
+  transform: translateX(35%);
+  opacity: 0.75;
+}
+
+/* 4. Particle Text */
+.fx-particle-dot {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  opacity: 0;
+  transform: scale(0.4);
+  transition: opacity 0.25s ease;
+}
+
+.fx-particle-text:hover .fx-particle-dot,
+.fx-particle-text:focus-within .fx-particle-dot {
+  animation: particle-ember-float 1.25s ease-out infinite;
+}
+
+@keyframes particle-ember-float {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.4);
+  }
+  30% {
+    opacity: 0.95;
+    transform: translateY(-4px) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) translateX(6px) scale(0.2);
+  }
+}
+
+/* 5. Pond Ripple */
+.fx-pond-ripple {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  margin-top: -12px;
+  border-radius: 999px;
+  border: 2px solid rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 0 4px rgba(229, 9, 20, 0.22);
+  animation: pond-ripple-expand 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes pond-ripple-expand {
+  0% {
+    transform: scale(0.2);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(11);
+    opacity: 0;
+  }
+}
+
+/* 6. Silk Page Unfold Transition */
+.silk-page-enter {
+  animation: silk-page-unfold 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes silk-page-unfold {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) skewY(0.8deg) scale(0.985);
+    clip-path: inset(0 0 18% 0 round 16px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) skewY(0deg) scale(1);
+    clip-path: inset(0 0 0% 0 round 16px);
+  }
+}
+
+/* 7. Portal Zoom Iris Transition */
+.portal-zoom-enter {
+  animation: portal-iris-zoom 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes portal-iris-zoom {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+    clip-path: circle(8% at 50% 50%);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    clip-path: circle(145% at 50% 50%);
+  }
+}
+
+/* 8. Ink Reveal Diffusion */
+.fx-ink-reveal {
+  animation: ink-wash-reveal 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes ink-wash-reveal {
+  0% {
+    opacity: 0;
+    filter: blur(5px);
+    clip-path: circle(6% at 14% 22%);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    clip-path: circle(150% at 14% 22%);
+  }
+}
+
+/* 9. Glass Shatter Shards */
+.fx-glass-shard {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.42),
+    rgba(56, 189, 248, 0.25) 55%,
+    rgba(229, 9, 20, 0.22)
+  );
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  animation: glass-shard-fly 0.62s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes glass-shard-fly {
+  0% {
+    opacity: 0.95;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--shard-tx, 24px), var(--shard-ty, -24px), 0)
+      rotate(var(--shard-rot, 18deg)) scale(0.75);
+  }
+}
+
+/* 10. Paper Burn Ember Sweep */
+.paper-burn-active {
+  position: relative;
+  animation: paper-burn-char 0.72s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.paper-burn-active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(
+    135deg,
+    transparent 35%,
+    rgba(245, 158, 11, 0.85) 52%,
+    rgba(229, 9, 20, 0.92) 60%,
+    rgba(15, 10, 8, 0.95) 68%
+  );
+  background-size: 260% 260%;
+  animation: paper-ember-sweep 0.72s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes paper-burn-char {
+  0% {
+    filter: brightness(1) saturate(1);
+    transform: scale(1);
+  }
+  65% {
+    filter: brightness(1.15) sepia(0.55) saturate(1.4);
+    transform: scale(0.985);
+  }
+  100% {
+    filter: brightness(0.75) sepia(0.75);
+    transform: scale(0.97);
+  }
+}
+
+@keyframes paper-ember-sweep {
+  0% {
+    background-position: 0% 0%;
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    background-position: 100% 100%;
+    opacity: 0.92;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .silk-page-enter,
+  .portal-zoom-enter,
+  .fx-ink-reveal,
+  .fx-glass-shard,
+  .fx-pond-ripple,
+  .paper-burn-active,
+  .fx-particle-dot {
+    animation: none !important;
+    transition: none !important;
+  }
+}

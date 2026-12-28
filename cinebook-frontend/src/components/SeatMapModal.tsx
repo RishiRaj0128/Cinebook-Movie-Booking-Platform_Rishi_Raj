@@ -23,6 +23,7 @@ import { Auditorium3DCanvas } from './three/Auditorium3DCanvas';
 import { BorderBeam } from '@/components/ui/border-beam';
 import ParticleButton from '@/components/kokonutui/particle-button';
 import { generateSecureCode } from '@/lib/utils';
+import { GlassShatterBurst, PondRippleLayer, usePondRipple } from './fx/CinematicEffects';
 import {
   Tabs,
   TabsList,
@@ -63,6 +64,8 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
   const [selectedSnacks, setSelectedSnacks] = useState<SnackOrderItem[]>([]);
   const [showSnackModal, setShowSnackModal] = useState<boolean>(false);
   const [activeGroupSession, setActiveGroupSession] = useState<GroupBookingSession | null>(null);
+  const [shatterSeatId, setShatterSeatId] = useState<string | null>(null);
+  const { ripples, triggerRipple } = usePondRipple();
 
 
   // Generate dynamic seat map if backend returns empty or 404 (matches DataInitializer + PricingUtil)
@@ -127,7 +130,13 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
   };
 
   const toggleSeatSelection = (seat: ShowSeat) => {
-    if (seat.status !== 'AVAILABLE') return;
+    if (seat.status !== 'AVAILABLE') {
+      setShatterSeatId(seat.id);
+      window.setTimeout(() => {
+        setShatterSeatId((prev) => (prev === seat.id ? null : prev));
+      }, 650);
+      return;
+    }
 
     if (selectedSeatIds.includes(seat.id)) {
       setSelectedSeatIds(selectedSeatIds.filter((id) => id !== seat.id));
@@ -270,7 +279,7 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
     <>
       <div className="modal-overlay" onClick={onClose}>
         <div
-          className="modal-content relative overflow-y-auto"
+          className="modal-content portal-zoom-enter liquid-glass relative overflow-y-auto"
           style={{ maxWidth: 840, maxHeight: '92vh', padding: '1.75rem' }}
           onClick={(e) => e.stopPropagation()}
         >
@@ -439,7 +448,12 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
               <div className="screen-display">
                 <span className="screen-text">Screen This Way</span>
               </div>
-              <div className="seat-grid" style={{ marginBottom: '1.25rem' }}>
+              <div
+                className="seat-grid relative"
+                style={{ marginBottom: '1.25rem' }}
+                onClick={triggerRipple}
+              >
+                <PondRippleLayer ripples={ripples} />
                 {Object.keys(rowsMap)
                   .sort()
                   .map((rowLabel) => (
@@ -447,7 +461,7 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
                       <div className="row-label">{rowLabel}</div>
                       {rowsMap[rowLabel].map((seat) => {
                         const isSelected = selectedSeatIds.includes(seat.id);
-                        let className = 'seat ';
+                        let className = 'seat relative overflow-visible ';
                         if (seat.status === 'BOOKED') className += 'seat-booked';
                         else if (seat.status === 'LOCKED')
                           className += 'seat-locked';
@@ -463,6 +477,7 @@ export const SeatMapModal: React.FC<SeatMapModalProps> = ({
                             title={`${seat.seat.rowLabel}${seat.seat.seatNumber} — ₹${(seat.price / 100).toFixed(0)} (${seat.seat.seatType})`}
                           >
                             {seat.seat.seatNumber}
+                            <GlassShatterBurst active={shatterSeatId === seat.id} />
                           </div>
                         );
                       })}

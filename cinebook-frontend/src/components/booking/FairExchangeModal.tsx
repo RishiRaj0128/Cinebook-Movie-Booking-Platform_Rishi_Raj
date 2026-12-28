@@ -11,6 +11,7 @@ import { ResaleListing, Booking } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { sanitizePosterUrl } from '@/lib/utils';
+import { GlassShatterBurst } from '../fx/CinematicEffects';
 
 const DEFAULT_RESALE_LISTINGS: ResaleListing[] = [
   {
@@ -233,7 +234,7 @@ export const FairExchangeModal: React.FC<FairExchangeModalProps> = ({
   return (
     <div className="modal-overlay" style={{ zIndex: 250 }} onClick={onClose}>
       <div
-        className="modal-content"
+        className="modal-content silk-page-enter liquid-glass"
         onClick={(e) => e.stopPropagation()}
         style={{
           maxWidth: '720px',
@@ -408,6 +409,7 @@ export const FairExchangeModal: React.FC<FairExchangeModalProps> = ({
                   {filteredListings.map((item) => (
                     <div
                       key={item.id}
+                      className="relative"
                       style={{
                         display: 'flex',
                         gap: 14,
@@ -418,6 +420,7 @@ export const FairExchangeModal: React.FC<FairExchangeModalProps> = ({
                         alignItems: 'center',
                       }}
                     >
+                      <GlassShatterBurst active={purchasingId === item.id} />
                       <img
                         src={sanitizePosterUrl(item.posterUrl)}
                         alt={item.movieTitle}

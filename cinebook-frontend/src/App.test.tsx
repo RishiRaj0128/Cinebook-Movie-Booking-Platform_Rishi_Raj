@@ -9,6 +9,11 @@ import { SeatMapModal } from './components/SeatMapModal';
 import { FairExchangeModal } from './components/booking/FairExchangeModal';
 import { GroupBookingModal } from './components/booking/GroupBookingModal';
 import { api, BackendStatus } from './services/api';
+import {
+  ParticleText,
+  InkReveal,
+  GlassShatterBurst,
+} from './components/fx/CinematicEffects';
 import { Movie, Show, GroupBookingSession } from './types';
 
 const SAMPLE_MOVIE: Movie = {
@@ -193,5 +198,29 @@ describe('CineBook 3D UI Suite', () => {
 
     fetchSpy.mockRestore();
     unsubscribe();
+  });
+
+  it('toggles Flashlight Torch mode and renders ParticleText, InkReveal, and GlassShatterBurst cleanly', () => {
+    const { container } = render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    );
+    const torchBtn = screen.getByRole('button', { name: /Torch/i });
+    expect(container.querySelector('.fx-flashlight-overlay')).toBeNull();
+    fireEvent.click(torchBtn);
+    expect(container.querySelector('.fx-flashlight-overlay')).not.toBeNull();
+    expect(screen.getByText(/Torch On/i)).toBeInTheDocument();
+
+    const { container: fxContainer } = render(
+      <div>
+        <ParticleText>Cinema Title</ParticleText>
+        <InkReveal revealKey="k1">Ink Story</InkReveal>
+        <GlassShatterBurst active />
+      </div>
+    );
+    expect(fxContainer.querySelectorAll('.fx-particle-dot').length).toBe(6);
+    expect(fxContainer.querySelectorAll('.fx-glass-shard').length).toBe(6);
+    expect(screen.getByText('Ink Story')).toBeInTheDocument();
   });
 });

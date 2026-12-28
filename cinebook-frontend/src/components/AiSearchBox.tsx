@@ -4,6 +4,7 @@ import { api } from '../services/api';
 import SiriOrb from '@/components/smoothui/siri-orb';
 import { BorderBeam } from '@/components/ui/border-beam';
 import ParticleButton from '@/components/kokonutui/particle-button';
+import { InkReveal } from './fx/CinematicEffects';
 import {
   Tabs,
   TabsList,
@@ -69,7 +70,7 @@ export const AiSearchBox: React.FC<AiSearchBoxProps> = ({ onSelectMovieTitle }) 
   };
 
   return (
-    <div className="ai-box relative overflow-hidden border border-red-500/30 bg-gradient-to-br from-[#121626]/95 via-[#0a0d18]/95 to-[#0d111f]/95 shadow-[0_24px_60px_rgba(0,0,0,0.6)]">
+    <div className="ai-box liquid-glass relative overflow-hidden border border-red-500/30 bg-gradient-to-br from-[#121626]/95 via-[#0a0d18]/95 to-[#0d111f]/95 shadow-[0_24px_60px_rgba(0,0,0,0.6)]">
       <BorderBeam
         size={150}
         duration={8}
@@ -217,21 +218,23 @@ export const AiSearchBox: React.FC<AiSearchBoxProps> = ({ onSelectMovieTitle }) 
       </Tabs>
 
       {result && (
-        <div className="mt-4 rounded-xl border border-white/10 bg-black/50 p-4 text-sm leading-relaxed text-slate-200 backdrop-blur-md">
-          <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-400">
-            <Sparkles size={14} /> AI Concierge Recommendation
+        <InkReveal revealKey={result}>
+          <div className="mt-4 rounded-xl border border-white/10 bg-black/50 p-4 text-sm leading-relaxed text-slate-200 backdrop-blur-md">
+            <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-400">
+              <Sparkles size={14} /> AI Concierge Recommendation
+            </div>
+            <div className="whitespace-pre-wrap">{result}</div>
+            {onSelectMovieTitle && (
+              <button
+                type="button"
+                className="mt-3 text-xs font-semibold text-sky-400 underline"
+                onClick={() => onSelectMovieTitle(query)}
+              >
+                Browse matching titles
+              </button>
+            )}
           </div>
-          <div className="whitespace-pre-wrap">{result}</div>
-          {onSelectMovieTitle && (
-            <button
-              type="button"
-              className="mt-3 text-xs font-semibold text-sky-400 underline"
-              onClick={() => onSelectMovieTitle(query)}
-            >
-              Browse matching titles
-            </button>
-          )}
-        </div>
+        </InkReveal>
       )}
     </div>
   );

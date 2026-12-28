@@ -75,7 +75,7 @@ export const TrailerModal: React.FC<TrailerModalProps> = ({
       }}
     >
       <div
-        className="modal-content"
+        className="modal-content portal-zoom-enter liquid-glass"
         style={{
           maxWidth: 920,
           width: '95%',
