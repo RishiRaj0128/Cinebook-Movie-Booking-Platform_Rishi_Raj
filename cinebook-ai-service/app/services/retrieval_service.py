@@ -56,21 +56,31 @@ class RetrievalService:
         language: Optional[str] = None,
         min_rating: Optional[float] = None,
         limit: int = 10,
-        hybrid: bool = True
+        hybrid: bool = True,
+        require_real_embeddings: bool = False,
     ) -> List[MovieSearchResult]:
         """
         Executes hybrid semantic search combining pgvector ANN with PostgreSQL full-text search.
+        When require_real_embeddings=True, fails loudly if mock embeddings are active or
+        movie_embeddings has no indexed vectors.
         """
         query_text = query.strip()
         if not query_text:
             return []
 
+        if require_real_embeddings:
+            EmbeddingService.assert_real_embeddings()
+
         # 1. Vector Search Candidates (only query embeddings if table has indexed rows)
         vector_candidates = []
         try:
             has_embeddings = db.execute(text("SELECT 1 FROM movie_embeddings LIMIT 1")).first() is not None
+            if require_real_embeddings and not has_embeddings:
+                raise RuntimeError(
+                    "Real RAG search required, but 'movie_embeddings' is empty. Run scripts/ingest_movies.py first."
+                )
             if has_embeddings:
-                query_vector = EmbeddingService.embed_text(query_text)
+                query_vector = EmbeddingService.embed_text(query_text, require_real=require_real_embeddings)
                 vector_str = "[" + ",".join(str(x) for x in query_vector) + "]"
 
                 # Cosine distance query with pgvector (<=>)
@@ -111,6 +121,8 @@ class RetrievalService:
                         "retrieval_method": "vector"
                     })
         except Exception as e:
+            if require_real_embeddings:
+                raise
             logger.warning(f"Vector search execution failed (falling back to lexical): {str(e)}")
             try:
                 db.rollback()

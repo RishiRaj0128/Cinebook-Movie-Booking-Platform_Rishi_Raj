@@ -29,6 +29,7 @@ if str(service_root) not in sys.path:
     sys.path.insert(0, str(service_root))
 
 from app.config import settings
+from app.services.embedding_service import EmbeddingService
 from app.evaluation.metrics import (
     calculate_precision_at_k,
     calculate_recall_at_k,
@@ -205,8 +206,16 @@ def evaluate_test_case_live(case: Dict[str, Any], groq_client: Any) -> Dict[str,
     }
 
 
-def run_evaluation(mode: str = "offline", limit: Optional[int] = None) -> Dict[str, Any]:
+def run_evaluation(
+    mode: str = "offline",
+    limit: Optional[int] = None,
+    require_real_embeddings: Optional[bool] = None,
+) -> Dict[str, Any]:
     """Execute evaluation in chosen mode ('offline' or 'live') and write markdown report."""
+    enforce_real = (mode == "live") if require_real_embeddings is None else require_real_embeddings
+    if enforce_real:
+        EmbeddingService.assert_real_embeddings()
+
     dataset_path = service_root / "data" / "golden_dataset.json"
     with open(dataset_path, "r", encoding="utf-8") as f:
         dataset = json.load(f)
@@ -359,10 +368,20 @@ def main():
         default=None,
         help="Limit number of scenarios evaluated (useful for quick testing in live mode)"
     )
+    parser.add_argument(
+        "--require-real-embeddings",
+        action="store_true",
+        default=False,
+        help="Fail loudly if mock embeddings are active during evaluation"
+    )
     args = parser.parse_args()
 
     print(f"=== CineBook AI Evaluation (Mode: {args.mode.upper()}) ===")
-    summary = run_evaluation(mode=args.mode, limit=args.limit)
+    summary = run_evaluation(
+        mode=args.mode,
+        limit=args.limit,
+        require_real_embeddings=True if args.require_real_embeddings or args.mode == "live" else False,
+    )
     print(f"Scenarios Evaluated: {summary['total_test_cases']}")
     print(f"Mean Precision@5: {summary['mean_precision@5']}")
     print(f"Mean Recall@5: {summary['mean_recall@5']}")

@@ -7,19 +7,30 @@ from app.core.logging import logger
 
 _model_instance = None
 
-def get_embedding_model():
+def is_mock_environment() -> bool:
+    """Returns True if environment configuration requests mock/testing embeddings."""
+    return (
+        os.environ.get("USE_MOCK_EMBEDDINGS", "false").lower() == "true"
+        or os.environ.get("ENVIRONMENT", settings.ENVIRONMENT).lower() == "testing"
+        or settings.ENVIRONMENT.lower() == "testing"
+    )
+
+def get_embedding_model(allow_fallback: bool = True):
     """
     Lazy singleton loader for SentenceTransformer embedding model.
     Loads 'BAAI/bge-small-en-v1.5' (384 dimensions).
-    Uses deterministic MockEmbeddingModel when USE_MOCK_EMBEDDINGS=true or during tests.
+    Uses deterministic MockEmbeddingModel only when USE_MOCK_EMBEDDINGS=true,
+    ENVIRONMENT=testing, or fallback is explicitly allowed.
+    When allow_fallback=False, fails loudly if mock mode is active or model loading fails.
     """
     global _model_instance
-    if _model_instance is None:
-        use_mock = (
-            os.environ.get("USE_MOCK_EMBEDDINGS", "false").lower() == "true"
-            or settings.ENVIRONMENT == "testing"
+    if not allow_fallback and is_mock_environment():
+        raise RuntimeError(
+            "Real embeddings required, but USE_MOCK_EMBEDDINGS=true or ENVIRONMENT=testing is active."
         )
-        if use_mock:
+
+    if _model_instance is None or (not allow_fallback and isinstance(_model_instance, MockEmbeddingModel)):
+        if is_mock_environment():
             logger.info("Using deterministic MockEmbeddingModel for testing environment.")
             _model_instance = MockEmbeddingModel(dimension=settings.EMBEDDING_DIMENSION)
             return _model_instance
@@ -30,10 +41,19 @@ def get_embedding_model():
             _model_instance = SentenceTransformer(settings.EMBEDDING_MODEL_NAME)
             logger.info("Embedding model loaded successfully.")
         except Exception as e:
+            if not allow_fallback:
+                raise RuntimeError(
+                    f"Failed to load real embedding model '{settings.EMBEDDING_MODEL_NAME}': {e}"
+                ) from e
             logger.warning(
                 f"SentenceTransformer load failed ({str(e)}). Falling back to mock embedder."
             )
             _model_instance = MockEmbeddingModel(dimension=settings.EMBEDDING_DIMENSION)
+
+    if not allow_fallback and isinstance(_model_instance, MockEmbeddingModel):
+        raise RuntimeError(
+            f"Real embeddings required, but MockEmbeddingModel is loaded instead of '{settings.EMBEDDING_MODEL_NAME}'."
+        )
     return _model_instance
 
 class MockEmbeddingModel:
@@ -98,24 +118,34 @@ class EmbeddingService:
         return ". ".join(parts)
 
     @classmethod
-    def embed_text(cls, text: str) -> List[float]:
+    def assert_real_embeddings(cls) -> None:
+        """Fail loudly if mock embeddings are active or the real model cannot load."""
+        get_embedding_model(allow_fallback=False)
+
+    @classmethod
+    def is_using_mock(cls) -> bool:
+        """Returns True if mock embeddings are configured or currently loaded."""
+        return is_mock_environment() or isinstance(_model_instance, MockEmbeddingModel)
+
+    @classmethod
+    def embed_text(cls, text: str, require_real: bool = False) -> List[float]:
         """
         Generates 384-dimensional normalized vector for a single query or document.
         """
-        model = get_embedding_model()
+        model = get_embedding_model(allow_fallback=not require_real)
         vector = model.encode(text, normalize_embeddings=True)
         if hasattr(vector, "tolist"):
             return vector.tolist()
         return list(vector)
 
     @classmethod
-    def embed_batch(cls, texts: List[str]) -> List[List[float]]:
+    def embed_batch(cls, texts: List[str], require_real: bool = False) -> List[List[float]]:
         """
         Batch encodes text representations.
         """
         if not texts:
             return []
-        model = get_embedding_model()
+        model = get_embedding_model(allow_fallback=not require_real)
         vectors = model.encode(
             texts,
             batch_size=settings.EMBEDDING_BATCH_SIZE,
