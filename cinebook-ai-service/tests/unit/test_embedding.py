@@ -1,4 +1,7 @@
-from app.services.embedding_service import EmbeddingService
+import os
+import pytest
+import app.services.embedding_service as embedding_module
+from app.services.embedding_service import EmbeddingService, get_embedding_model, MockEmbeddingModel
 
 def test_prepare_movie_text_formats_consistently():
     text = EmbeddingService.prepare_movie_text(
@@ -43,3 +46,26 @@ def test_embed_batch_returns_correct_count_and_dimensions():
     assert len(vectors) == 3
     for v in vectors:
         assert len(v) == 384
+
+def test_assert_real_embeddings_fails_loudly_when_mock_active(monkeypatch):
+    monkeypatch.setenv("USE_MOCK_EMBEDDINGS", "true")
+    with pytest.raises(RuntimeError, match="Real embeddings required"):
+        EmbeddingService.assert_real_embeddings()
+
+def test_get_embedding_model_strict_fails_when_sentence_transformers_unavailable(monkeypatch):
+    import sys
+    from types import ModuleType
+
+    monkeypatch.setenv("USE_MOCK_EMBEDDINGS", "false")
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setattr(embedding_module.settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(embedding_module, "_model_instance", None)
+
+    fake_st = ModuleType("sentence_transformers")
+    def _boom(*args, **kwargs):
+        raise OSError("Model download blocked")
+    fake_st.SentenceTransformer = _boom
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_st)
+
+    with pytest.raises(RuntimeError, match="Failed to load real embedding model"):
+        get_embedding_model(allow_fallback=False)
