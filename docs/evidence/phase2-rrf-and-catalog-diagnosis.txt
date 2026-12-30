@@ -1,0 +1,50 @@
+==================================================================
+CineBook Phase 2 Pre-Work Diagnosis: RRF Scores & Catalog Coverage
+Timestamp (UTC): 2026-12-30T07:12:00Z
+Branch: feat/phase2-real-tools-eval
+==================================================================
+
+--- CHECK 1: Why hybrid scores showed 0.158 instead of <= ~0.0164 ---
+Formula in RetrievalService.reciprocal_rank_fusion & README.md Sec 7.2:
+  RRF_Score(d) = 0.7 / (60 + vector_rank(d)) + 0.3 / (60 + fts_rank(d))
+  Theoretical max (rank 1 in both) = 0.7/61 + 0.3/61 = 1.0/61 = 0.016393
+
+Bug found in cinebook-ai-service/app/services/retrieval_service.py:
+  norm_score = min(1.0, round(item.get("rrf_score", 0.0) * 10.0, 4))
+  An arbitrary * 10.0 factor scaled raw RRF scores 10x (capping at 0.1639
+  instead of 1.0, while contradicting the unscaled RRF formula in README).
+
+Measured breakdown for query: "space travel black hole wormhole" (limit=5):
+  FTS plainto_tsquery('english', ...) returned 0 rows (all-AND constraint),
+  triggering ORM ILIKE fallback sorted by rating DESC on tokens ['space','travel','black','hole']:
+    fts_rank=1  Project Hail Mary (rating=8.6)
+    fts_rank=2  Dilwale Dulhania Le Jayenge (rating=8.5)
+    fts_rank=3  Harry Potter and the Philosopher's Stone (rating=7.9)
+    fts_rank=4  Dune (rating=7.8)
+  Vector cosine top 5 (BAAI/bge-small-en-v1.5, 384-d):
+    vrank=1  Dune: Part Two (sim=0.588212)
+    vrank=2  The Lost Capital of Atlantis (sim=0.581323)
+    vrank=3  Dune (sim=0.580407)
+    vrank=4  Dune: Part Three (sim=0.563850)
+    vrank=5  Project Hail Mary (sim=0.561437)
+
+Fused top 5 before fix:
+  1. Dune:                       vrank=3, fts_rank=4    -> raw_rrf = 0.7/63 + 0.3/64 = 0.015799 -> *10 = 0.158
+  2. Project Hail Mary:          vrank=5, fts_rank=1    -> raw_rrf = 0.7/65 + 0.3/61 = 0.015687 -> *10 = 0.1569
+  3. Dune: Part Two:             vrank=1, fts_rank=None -> raw_rrf = 0.7/61 + 0      = 0.011475 -> *10 = 0.1148
+  4. The Lost Capital of Atlantis: vrank=2, fts_rank=None -> raw_rrf = 0.7/62 + 0    = 0.011290 -> *10 = 0.1129
+  5. Dune: Part Three:           vrank=4, fts_rank=None -> raw_rrf = 0.7/64 + 0      = 0.010937 -> *10 = 0.1094
+
+Fix applied: Remove * 10.0 so search_hybrid returns exact unscaled RRF score
+round(rrf_score, 6) strictly <= 0.016393, matching the documented equation.
+
+--- CHECK 2: Is Interstellar in the 134-movie catalog? ---
+SQL: SELECT title FROM movies WHERE title ILIKE '%interstellar%'; -> 0 rows.
+Reason: Interstellar only exists in DataInitializer.seedFallbackMovies() (used
+only when movieRepository.count() == 0 without TMDB_API_KEY). The 134-movie DB
+was populated from TMDB popular/discover syncs (min 1934-03-01, max 2027-12-15).
+Closest space-travel sci-fi match in the 134-movie catalog is 'Project Hail Mary'
+(Science Fiction, Adventure, Comedy: "Science teacher Ryland Grace wakes up on a
+spaceship light years from home..."), which ranked #2 overall in hybrid search
+(#5 in vector, #1 in lexical fallback) and #1 in pure vector for
+"voyage through a wormhole to save humanity" (sim=0.6293).

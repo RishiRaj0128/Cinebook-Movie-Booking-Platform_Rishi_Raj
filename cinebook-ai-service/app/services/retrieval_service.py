@@ -241,8 +241,8 @@ class RetrievalService:
 
         results = []
         for item in fused[:limit]:
-            # Normalize RRF score to 0..1 range
-            norm_score = min(1.0, round(item.get("rrf_score", 0.0) * 10.0, 4))
+            # Return exact RRF score bounded by (vector_weight + fts_weight) / (k + 1) <= 0.016393
+            rrf_score = round(item.get("rrf_score", 0.0), 6)
             results.append(MovieSearchResult(
                 id=item["id"],
                 title=item["title"],
@@ -252,7 +252,7 @@ class RetrievalService:
                 rating=item["rating"],
                 poster_url=item["poster_url"],
                 release_date=item["release_date"],
-                similarity_score=norm_score,
+                similarity_score=rrf_score,
                 retrieval_method="hybrid" if item.get("vector_rank") and item.get("fts_rank") else ("vector" if item.get("vector_rank") else "fts")
             ))
 
