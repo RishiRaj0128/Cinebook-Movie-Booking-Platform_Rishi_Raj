@@ -44,7 +44,7 @@ CineBook implements a dual-backend enterprise topology:
 | **Agentic AI Microservice** | Python 3.12, FastAPI, LangGraph | AWS ECS Fargate or EKS | Target tracking (CPU > 60%, Latency < 400ms) |
 | **Database** | PostgreSQL 16 + pgvector | Amazon Aurora Serverless v2 | 0.5 to 16 ACUs |
 | **Cache & Locks** | Redis 7.2 | Amazon ElastiCache | Primary + Read Replica |
-| **Model Inference** | Groq Llama 3.3 70B / Mixtral | External Groq API via HTTPS | Elastic serverless LLM |
+| **Model Inference** | Groq `qwen/qwen3.8-27b` | External Groq API via HTTPS | Elastic serverless LLM |
 | **Telemetry** | Prometheus + Grafana | AWS Managed Prometheus / CloudWatch | Managed |
 
 ---
@@ -138,5 +138,5 @@ Estimated monthly infrastructure cost for medium-scale enterprise production tra
 | **Application Load Balancer (ALB)** | 1 ALB + LCU usage | ~$22.00 |
 | **CloudFront & S3 (Frontend)** | Global edge + 50 GB egress | ~$8.00 |
 | **AWS Secrets Manager & KMS** | 3 secrets + KMS encryption calls | ~$3.00 |
-| **Groq LLM API** | Llama 3.3 70B (~50M tokens/month) | ~$30.00 |
+| **Groq LLM API** | `qwen/qwen3.8-27b` (~50M tokens/month) | ~$30.00 |
 | **Total Estimated Monthly Cost** | | **~$325.00 / month** |

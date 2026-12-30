@@ -1,0 +1,82 @@
+=== 1. SERVICE HEALTH CHECKS ===
+Python AI /health: {"status": "ok", "version": "1.0.0", "timestamp": "2026-12-30T07:46:18.077528+00:00", "environment": "development"}
+Java Backend /actuator/health: {"status": "UP"}
+
+=== 2. PYTHON AI SERVICE DIRECT TOOL-CALLING REQUEST (POST http://127.0.0.1:8000/api/v1/chat) ===
+Tool Calls: []
+Response: I can calculate the exact total for you, but I’ll need a couple of details first:
+
+- **City** where you’d like to watch the movie  
+- **Movie title** you’re interested in  
+
+Once I have those, I’ll run a price‑quote (including the 2.5 % convenience fee and 18 % GST) for 2 PREMIUM seats. Let me know!
+
+=== 3. JAVA BACKEND DIRECT SPRING AI TOOL-CALLING REQUEST (POST http://127.0.0.1:8081/api/ai/recommend) ===
+Success: True
+Response: **Sci‑Fi Space Picks from the CineBook Catalog**
+
+| # | Movie | Rating | Why It fits your “space” craving |
+|---|-------|--------|-----------------------------------|
+| 1 | **Dune: Part Three** (English) | 7.4 | Continuation of the epic desert‑planet saga; massive interstellar politics, stunning desert‑to‑space visuals, and deep world‑building make it the premier space‑opera in our lineup. |
+| 2 | **Avengers: Doomsday** (English) | 6.6 | A Marvel‑level cosmic showdown that rockets the Avengers across the galaxy, featuring interplanetary battles, alien realms, and high‑octane space action. |
+
+These two titles deliver the most immersive space‑themed experiences currently available on CineBook. Enjoy the journey!
+
+=== 4. JAVA BACKEND -> AI SERVICE TOOL-CALLING REQUEST (POST http://127.0.0.1:8081/api/ai/chat) ===
+Success: True
+Tool Calls: null
+Response: **Showtimes for *Dune* in Mumbai (today)**  
+- No screenings are currently listed for *Dune* in Mumbai.
+
+**What you can do next**
+
+- **Check a different date** – *Dune* may be scheduled for upcoming days. Let me know a specific date (e.g., “tomorrow” or “next Friday”) and I’ll fetch the latest slots.  
+- **Explore nearby cities** – If you’re flexible, I can look up showtimes in other major Indian cities (Delhi, Bangalore, Hyderabad, etc.).  
+- **Browse similar titles** – Want recommendations for other epic sci‑fi adventures available now in Mumbai? I can suggest alternatives with showtimes.
+
+Just tell me the date, city, or genre you’re interested in, and I’ll pull the freshest schedule for you. 🎬✨
+
+=== 5. RECENT SERVICE LOGS (TOOL INVOCATIONS & FALLBACK CHECK) ===
+--- cinebook-ai-service logs ---
+{"timestamp": "2026-12-30T07:45:05.933310+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "GET /health -> 200 (58.48ms)", "correlation_id": "1a3f4d2d-41b8-47e3-8497-60ae88c295f4", "path": "/health", "duration_ms": 58.48}
+{"timestamp": "2026-12-30T07:45:07.390882+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "GET /health -> 200 (3.55ms)", "correlation_id": "af3954a7-6925-4a37-b61f-8ba9e5d4495a", "path": "/health", "duration_ms": 3.55}
+{"timestamp": "2026-12-30T07:45:16.478819+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "GET /health -> 200 (2.45ms)", "correlation_id": "a6ffc8a8-4d60-46ad-8b37-936259355e03", "path": "/health", "duration_ms": 2.45}
+{"timestamp": "2026-12-30T07:45:26.901163+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "GET /health -> 200 (1.57ms)", "correlation_id": "33f8793f-c6e0-437c-bd75-f3f6db216247", "path": "/health", "duration_ms": 1.57}
+{"timestamp": "2026-12-30T07:45:37.361945+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "GET /health -> 200 (3.55ms)", "correlation_id": "b6c34ec1-e4cd-4dea-986f-dc6dffcd11e0", "path": "/health", "duration_ms": 3.55}
+{"timestamp": "2026-12-30T07:45:47.836931+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "GET /health -> 200 (0.95ms)", "correlation_id": "0923c31c-3dfc-4bd8-851d-e862360986cf", "path": "/health", "duration_ms": 0.95}
+{"timestamp": "2026-12-30T07:45:53.268269+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "POST /api/v1/chat -> 200 (2003.97ms)", "correlation_id": "2689a49d-1f29-424c-9776-c7ad23fdf9eb", "path": "/api/v1/chat", "duration_ms": 2003.97}
+{"timestamp": "2026-12-30T07:45:58.433049+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "GET /health -> 200 (1.73ms)", "correlation_id": "616fcd91-1730-4fa6-8980-1afc1b522dee", "path": "/health", "duration_ms": 1.73}
+{"timestamp": "2026-12-30T07:46:04.370551+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "GET /health -> 200 (2.57ms)", "correlation_id": "db4e1302-6ada-4f25-b91d-81f6417d3eef", "path": "/health", "duration_ms": 2.57}
+{"timestamp": "2026-12-30T07:46:09.019311+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "GET /health -> 200 (1.27ms)", "correlation_id": "7b9e6c99-c0fc-4605-ab57-52289de5f85d", "path": "/health", "duration_ms": 1.27}
+{"timestamp": "2026-12-30T07:46:18.086126+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "GET /health -> 200 (17.64ms)", "correlation_id": "5ee7e9e8-8428-4a24-93cc-191c6677a029", "path": "/health", "duration_ms": 17.64}
+{"timestamp": "2026-12-30T07:46:19.428344+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "POST /api/v1/chat -> 200 (1133.17ms)", "correlation_id": "561bbb93-3461-498c-a480-365898706a35", "path": "/api/v1/chat", "duration_ms": 1133.17}
+{"timestamp": "2026-12-30T07:46:20.082496+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "GET /health -> 200 (5.71ms)", "correlation_id": "bdc0bc54-6081-4904-8b97-5c675137f0ac", "path": "/health", "duration_ms": 5.71}
+{"timestamp": "2026-12-30T07:46:23.120377+00:00", "level": "WARNING", "logger": "cinebook.ai", "message": "Failed to record agent tool call audit: (psycopg2.errors.ForeignKeyViolation) insert or update on table \"agent_tool_calls\" violates foreign key constraint \"agent_tool_calls_session_id_fkey\"\nDETAIL:  Key (session_id)=(ad282634-e5d0-448c-8c29-14842fad0269) is not present in table \"chat_sessions\".\n\n[SQL: INSERT INTO agent_tool_calls (id, user_id, session_id, tool_name, sanitized_arguments, execution_status, execution_duration_ms, error_message, created_at) VALUES (%(id)s::UUID, %(user_id)s::UUID, %(session_id)s::UUID, %(tool_name)s, %(sanitized_arguments)s, %(execution_status)s, %(execution_duration_ms)s, %(error_message)s, %(created_at)s)]\n[parameters: {'id': UUID('69c408dc-467b-4cfd-805d-7439e80db330'), 'user_id': None, 'session_id': UUID('ad282634-e5d0-448c-8c29-14842fad0269'), 'tool_name': 'get_showtimes', 'sanitized_arguments': '{\"city\": \"Mumbai\", \"movie_title\": \"Dune\"}', 'execution_status': 'SUCCESS', 'execution_duration_ms': 515, 'error_message': None, 'created_at': datetime.datetime(2026, 12, 30, 7, 46, 23, 53788, tzinfo=datetime.timezone.utc)}]\n(Background on this error at: https://sqlalche.me/e/21/gkpj)"}
+{"timestamp": "2026-12-30T07:46:23.851234+00:00", "level": "INFO", "logger": "cinebook.ai", "message": "POST /api/v1/chat -> 200 (2363.04ms)", "correlation_id": "49303c75-529a-4a54-8893-74730f925980", "path": "/api/v1/chat", "duration_ms": 2363.04}
+--- cinebook-backend AI/tool/fallback logs ---
+2026-12-30T07:42:41.746Z  INFO 1 --- [cinebook-backend] [           main] com.cinebook.CinebookApplication         : Started CinebookApplication in 30.621 seconds (process running for 34.008)
+2026-12-30T07:46:19.082Z  INFO 1 --- [cinebook-backend] [       Thread-6] com.cinebook.config.AiToolConfig         : Spring AI tool invoked: searchCineBookCatalog(query='science fiction')
+2026-12-30T07:46:20.261Z  INFO 1 --- [cinebook-backend] [       Thread-7] com.cinebook.config.AiToolConfig         : Spring AI tool invoked: searchCineBookCatalog(query='science fiction space')
+=== 2b. PYTHON AI SERVICE DIRECT TOOL-CALLING REQUEST WITH NON-EMPTY TOOL CALL ===
+Query: Find showtimes for Avengers: Doomsday in Mumbai
+Tool Calls: [{"tool_name": "get_showtimes", "arguments": {}, "status": "SUCCESS", "duration_ms": 74}]
+Response: **Avengers: Doomsday – Mumbai Showtimes (PVR IMAX Director’s Cut, Central Mall)**  
+
+| Date & Time (IST) | Screen | Ticket Tier – Price (₹) |
+|-------------------|--------|--------------------------|
+| 30 Dec 2026 21:00 | IMAX Screen 1 | Regular 250 · Premium 375 · Recliner 500 |
+| 31 Dec 2026 21:00 | IMAX Screen 1 | Regular 250 · Premium 375 · Recliner 500 |
+| 01 Jan 2027 21:00 | IMAX Screen 1 | Regular 250 · Premium 375 · Recliner 500 |
+| 02 Jan 2027 21:00 | IMAX Screen 1 | Regular 250 · Premium 375 · Recliner 500 |
+| 03 Jan 2027 21:00 | IMAX Screen 1 | Regular 250 · Premium 375 · Recliner 500 |
+| 04 Jan 2027 21:00 | IMAX Screen 1 | Regular 250 · Premium 375 · Recliner 500 |
+| 05 Jan 2027 21:00 | IMAX Screen 1 | Regular 250 · Premium 375 · Recliner 500 |
+
+**Next steps**
+
+- **Explore seats**: Open the CineBook 3‑D Seat Map for any of the above show IDs to view sightlines and hold seats (10‑minute pessimistic hold).  
+- **Pricing details**: Prices shown are base ₹250 (Regular). Premium = 1.5×, Recliner = 2.0× plus the standard 2.5 % convenience fee and 18 % GST.  
+- **Booking options**: Use the **Fair Exchange** resale/waitlist if you need flexibility, or the **Split & Hold** (group split) modal for shared payments.  
+- **Snacks**: Activate **Interval Express** for pre‑order of popcorn, drinks, or combo meals to skip the queue.  
+
+Enjoy the epic showdown on the big screen! 🎬✨

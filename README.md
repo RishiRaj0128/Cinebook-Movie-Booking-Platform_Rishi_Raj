@@ -14,7 +14,7 @@
 
 **CineBook** is a production-ready, full-stack movie ticket reservation and cinema management system engineered for high-concurrency ticket bookings, real-time seat locks, regional cinema discovery, embedded trailer streaming, and automated gate ticket pass validation.
 
-Built with a **Spring Boot 3 (Java 21)** REST backend, **Neon Cloud PostgreSQL**, a **React 18 (TypeScript)** single-page application, and integrated with **Groq AI (Llama 3.3)** for natural language movie recommendations.
+Built with a **Spring Boot 3 (Java 21)** REST backend, **Neon Cloud PostgreSQL**, a **React 18 (TypeScript)** single-page application, and integrated with **Groq AI (`qwen/qwen3.8-27b`)** for natural language movie recommendations.
 
 ---
 
@@ -76,7 +76,7 @@ CineBook addresses core operational challenges in modern multiplex movie booking
 | **In-Site HD Trailer Player** | Embedded `<iframe>` stream with fallback dictionary | Zero external redirects; increases user engagement |
 | **Real-Time Seat Locks** | Spring `@Scheduled` thread pool + status state machine | Eliminates race conditions during peak ticket booking |
 | **Dynamic Tiered Pricing** | Regular, Premium & Recliner multipliers | Maximizes ticket revenue per screening |
-| **Groq AI Movie Assistant** | Spring AI + Llama 3.3 70B Engine | Delivers natural language movie recommendations |
+| **Groq AI Movie Assistant** | Spring AI + `qwen/qwen3.8-27b` Engine | Delivers natural language movie recommendations |
 | **Regional Cinema Filters** | Dynamic TMDB API sync with regional language mappers | Curates relevant regional cinema for diverse audiences |
 
 ---
@@ -87,7 +87,7 @@ CineBook addresses core operational challenges in modern multiplex movie booking
  CineBook Enterprise Platform
  ├── Frontend 3D SPA (React 18 + Vite + TypeScript + Three.js/R3F + Tailwind + SmoothUI/MagicUI/CultUI/AnimateUI/KokonutUI)
  ├── Transactional Core (Java 21 + Spring Boot 3.3.5 + Spring Security JWT + JPA)
- ├── Agentic AI Microservice (Python 3.12 + FastAPI + LangGraph + Groq Llama 3.3)
+ ├── Agentic AI Microservice (Python 3.12 + FastAPI + LangGraph + Groq qwen/qwen3.8-27b)
  └── Unified Database & In-Memory Cache (PostgreSQL 16 + pgvector 384d + Spring simple cache)
 ```
 
@@ -129,7 +129,7 @@ flowchart TD
 
     subgraph External["External Services"]
         TMDB["TMDB API (Movie Metadata)"]
-        Groq["Groq LLM API (Llama 3.3 70B)"]
+        Groq["Groq LLM API (qwen/qwen3.8-27b)"]
         Razorpay["Razorpay Payment Gateway"]
     end
 
@@ -428,7 +428,7 @@ CineBook features an automated evaluation harness (`cinebook-ai-service/app/eval
 
 #### Evaluation Modes:
 - **Offline Mode (`--mode offline`)**: Fast (4.51 ms), zero-dependency, deterministic heuristic router for headless CI pipelines without external network or API keys.
-- **Live Mode (`--mode live`)**: Real-time evaluation against Groq LLM API (`llama-3.1-70b-versatile`) measuring stochastic function calling, schema adherence, and latency under 12.0s timeouts.
+- **Live Mode (`--mode live`)**: Real-time evaluation against Groq LLM API (`qwen/qwen3.8-27b`) measuring stochastic function calling, schema adherence, and latency under 12.0s timeouts.
 
 ### 7.6 Cross-Domain Application: Career Assistance & Job Discovery (e.g. Elip)
 

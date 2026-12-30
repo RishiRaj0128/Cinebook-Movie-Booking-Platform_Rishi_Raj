@@ -37,13 +37,19 @@ class Settings(BaseSettings):
     DB_MAX_OVERFLOW: int = 10
     DB_POOL_TIMEOUT: int = 30
 
-    # Groq LLM Configuration
+    # Groq LLM Configuration (Primary)
     GROQ_API_KEY: str = ""
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
-    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_MODEL: str = "qwen/qwen3.8-27b"
     GROQ_TEMPERATURE: float = 0.3
     GROQ_MAX_TOKENS: int = 1024
     GROQ_TIMEOUT_SECONDS: float = 15.0
+
+    # Hugging Face Inference Router Configuration (Secondary LLM Failover)
+    HF_TOKEN: str = ""
+    HF_BASE_URL: str = "https://router.huggingface.co/v1"
+    HF_MODEL: str = "Qwen/Qwen2.5-72B-Instruct"
+    HF_TIMEOUT_SECONDS: float = 20.0
 
     # Embedding Configuration
     EMBEDDING_MODEL_NAME: str = "BAAI/bge-small-en-v1.5"

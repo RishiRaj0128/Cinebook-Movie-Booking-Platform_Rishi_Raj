@@ -48,6 +48,138 @@ class RetrievalService:
         return sorted_results
 
     @classmethod
+    def _run_lexical_search(
+        cls,
+        db: Session,
+        query_text: str,
+        genre: Optional[str] = None,
+        language: Optional[str] = None,
+        min_rating: Optional[float] = None,
+        limit: int = 10,
+    ) -> List[Dict[str, Any]]:
+        """Executes PostgreSQL FTS with tokenized ORM ILIKE fallback."""
+        fts_candidates: List[Dict[str, Any]] = []
+        try:
+            fts_sql = """
+                SELECT m.id, m.title, m.description, m.genre, m.language,
+                       m.rating, m.poster_url, m.release_date,
+                       ts_rank_cd(to_tsvector('english', m.title || ' ' || COALESCE(m.description, '') || ' ' || COALESCE(m.genre, '')), plainto_tsquery('english', :fts_query)) AS rank
+                FROM movies m
+                WHERE m.is_active = true
+                  AND to_tsvector('english', m.title || ' ' || COALESCE(m.description, '') || ' ' || COALESCE(m.genre, '')) @@ plainto_tsquery('english', :fts_query)
+            """
+            fts_params: Dict[str, Any] = {"fts_query": query_text, "fetch_limit": limit * 2}
+
+            if genre:
+                fts_sql += " AND m.genre ILIKE :genre"
+                fts_params["genre"] = f"%{genre}%"
+            if language:
+                fts_sql += " AND LOWER(m.language) = LOWER(:language)"
+                fts_params["language"] = language
+            if min_rating is not None:
+                fts_sql += " AND m.rating >= :min_rating"
+                fts_params["min_rating"] = min_rating
+
+            fts_sql += " ORDER BY rank DESC LIMIT :fetch_limit"
+
+            fts_rows = db.execute(text(fts_sql), fts_params).fetchall()
+            if fts_rows:
+                for r in fts_rows:
+                    fts_candidates.append({
+                        "id": r.id,
+                        "title": r.title,
+                        "description": r.description,
+                        "genre": r.genre,
+                        "language": r.language,
+                        "rating": float(r.rating) if r.rating else None,
+                        "poster_url": r.poster_url,
+                        "release_date": str(r.release_date),
+                        "score": float(r.rank),
+                        "retrieval_method": "fts",
+                    })
+            else:
+                stop_words = {"find", "show", "movie", "movies", "film", "films", "me", "the", "best", "good", "top", "with", "for", "and"}
+                tokens = [
+                    tok for tok in query_text.lower().replace("-", " ").split()
+                    if len(tok) >= 3 and tok not in stop_words
+                ]
+                expanded = ["science" if tok in ("sci", "scifi") else tok for tok in tokens]
+                if expanded:
+                    orm_filters = [
+                        or_(
+                            Movie.title.ilike(f"%{tok}%"),
+                            Movie.genre.ilike(f"%{tok}%"),
+                            Movie.description.ilike(f"%{tok}%"),
+                        )
+                        for tok in expanded[:4]
+                    ]
+                    orm_query = db.query(Movie).filter(Movie.is_active.is_(True), or_(*orm_filters))
+                    if genre:
+                        orm_query = orm_query.filter(Movie.genre.ilike(f"%{genre}%"))
+                    if language:
+                        orm_query = orm_query.filter(Movie.language.ilike(language))
+                    if min_rating is not None:
+                        orm_query = orm_query.filter(Movie.rating >= min_rating)
+                    orm_rows = (
+                        orm_query.order_by(Movie.rating.desc().nullslast(), Movie.release_date.desc().nullslast())
+                        .limit(limit * 2)
+                        .all()
+                    )
+                    for r in orm_rows:
+                        fts_candidates.append({
+                            "id": r.id,
+                            "title": r.title,
+                            "description": r.description,
+                            "genre": r.genre,
+                            "language": r.language,
+                            "rating": float(r.rating) if r.rating else None,
+                            "poster_url": r.poster_url,
+                            "release_date": str(r.release_date),
+                            "score": 0.5,
+                            "retrieval_method": "fts",
+                        })
+        except Exception as e:
+            logger.warning(f"Full-text search execution failed: {str(e)}")
+            try:
+                db.rollback()
+            except Exception:
+                pass
+        return fts_candidates
+
+    @classmethod
+    def search_keyword_only(
+        cls,
+        db: Session,
+        query: str,
+        genre: Optional[str] = None,
+        language: Optional[str] = None,
+        min_rating: Optional[float] = None,
+        limit: int = 10,
+    ) -> List[MovieSearchResult]:
+        """Executes keyword/lexical search only (used for retrieval baseline comparison)."""
+        query_text = query.strip()
+        if not query_text:
+            return []
+        candidates = cls._run_lexical_search(
+            db=db, query_text=query_text, genre=genre, language=language, min_rating=min_rating, limit=limit
+        )
+        return [
+            MovieSearchResult(
+                id=c["id"],
+                title=c["title"],
+                description=c["description"],
+                genre=c["genre"],
+                language=c["language"],
+                rating=c["rating"],
+                poster_url=c["poster_url"],
+                release_date=c["release_date"],
+                similarity_score=round(c["score"], 4),
+                retrieval_method="fts",
+            )
+            for c in candidates[:limit]
+        ]
+
+    @classmethod
     def search_hybrid(
         cls,
         db: Session,
@@ -148,101 +280,22 @@ class RetrievalService:
             ]
 
         # 2. Full-Text Search Candidates
-        fts_candidates = []
-        try:
-            fts_sql = """
-                SELECT m.id, m.title, m.description, m.genre, m.language,
-                       m.rating, m.poster_url, m.release_date,
-                       ts_rank_cd(to_tsvector('english', m.title || ' ' || COALESCE(m.description, '') || ' ' || COALESCE(m.genre, '')), plainto_tsquery('english', :fts_query)) AS rank
-                FROM movies m
-                WHERE m.is_active = true
-                  AND to_tsvector('english', m.title || ' ' || COALESCE(m.description, '') || ' ' || COALESCE(m.genre, '')) @@ plainto_tsquery('english', :fts_query)
-            """
-            fts_params: Dict[str, Any] = {"fts_query": query_text, "fetch_limit": limit * 2}
-
-            if genre:
-                fts_sql += " AND m.genre ILIKE :genre"
-                fts_params["genre"] = f"%{genre}%"
-            if language:
-                fts_sql += " AND LOWER(m.language) = LOWER(:language)"
-                fts_params["language"] = language
-            if min_rating is not None:
-                fts_sql += " AND m.rating >= :min_rating"
-                fts_params["min_rating"] = min_rating
-
-            fts_sql += " ORDER BY rank DESC LIMIT :fetch_limit"
-
-            fts_rows = db.execute(text(fts_sql), fts_params).fetchall()
-            if fts_rows:
-                for r in fts_rows:
-                    fts_candidates.append({
-                        "id": r.id,
-                        "title": r.title,
-                        "description": r.description,
-                        "genre": r.genre,
-                        "language": r.language,
-                        "rating": float(r.rating) if r.rating else None,
-                        "poster_url": r.poster_url,
-                        "release_date": str(r.release_date),
-                        "score": float(r.rank),
-                        "retrieval_method": "fts"
-                    })
-            else:
-                # Tokenized SQLAlchemy ORM fallback for natural language queries like "mind-bending sci-fi movies"
-                stop_words = {"find", "show", "movie", "movies", "film", "films", "me", "the", "best", "good", "top", "with", "for", "and"}
-                tokens = [
-                    tok for tok in query_text.lower().replace("-", " ").split()
-                    if len(tok) >= 3 and tok not in stop_words
-                ]
-                expanded = ["science" if tok in ("sci", "scifi") else tok for tok in tokens]
-                if expanded:
-                    orm_filters = [
-                        or_(
-                            Movie.title.ilike(f"%{tok}%"),
-                            Movie.genre.ilike(f"%{tok}%"),
-                            Movie.description.ilike(f"%{tok}%"),
-                        )
-                        for tok in expanded[:4]
-                    ]
-                    orm_query = db.query(Movie).filter(Movie.is_active.is_(True), or_(*orm_filters))
-                    if genre:
-                        orm_query = orm_query.filter(Movie.genre.ilike(f"%{genre}%"))
-                    if language:
-                        orm_query = orm_query.filter(Movie.language.ilike(language))
-                    if min_rating is not None:
-                        orm_query = orm_query.filter(Movie.rating >= min_rating)
-                    orm_rows = (
-                        orm_query.order_by(Movie.rating.desc().nullslast(), Movie.release_date.desc().nullslast())
-                        .limit(limit * 2)
-                        .all()
-                    )
-                    for r in orm_rows:
-                        fts_candidates.append({
-                            "id": r.id,
-                            "title": r.title,
-                            "description": r.description,
-                            "genre": r.genre,
-                            "language": r.language,
-                            "rating": float(r.rating) if r.rating else None,
-                            "poster_url": r.poster_url,
-                            "release_date": str(r.release_date),
-                            "score": 0.5,
-                            "retrieval_method": "fts"
-                        })
-        except Exception as e:
-            logger.warning(f"Full-text search execution failed: {str(e)}")
-            try:
-                db.rollback()
-            except Exception:
-                pass
+        fts_candidates = cls._run_lexical_search(
+            db=db,
+            query_text=query_text,
+            genre=genre,
+            language=language,
+            min_rating=min_rating,
+            limit=limit,
+        )
 
         # 3. Reciprocal Rank Fusion
         fused = cls.reciprocal_rank_fusion(vector_candidates, fts_candidates)
 
         results = []
         for item in fused[:limit]:
-            # Normalize RRF score to 0..1 range
-            norm_score = min(1.0, round(item.get("rrf_score", 0.0) * 10.0, 4))
+            # Return exact RRF score bounded by (vector_weight + fts_weight) / (k + 1) <= 0.016393
+            rrf_score = round(item.get("rrf_score", 0.0), 6)
             results.append(MovieSearchResult(
                 id=item["id"],
                 title=item["title"],
@@ -252,7 +305,7 @@ class RetrievalService:
                 rating=item["rating"],
                 poster_url=item["poster_url"],
                 release_date=item["release_date"],
-                similarity_score=norm_score,
+                similarity_score=rrf_score,
                 retrieval_method="hybrid" if item.get("vector_rank") and item.get("fts_rank") else ("vector" if item.get("vector_rank") else "fts")
             ))
 

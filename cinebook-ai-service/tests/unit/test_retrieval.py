@@ -98,3 +98,37 @@ def test_ingestion_service_is_idempotent_by_source_hash():
     second_stats = IngestionService.index_all_movies(mock_db, require_real_embeddings=False)
     assert second_stats["indexed"] == 0
     assert second_stats["skipped"] == 1
+
+def test_search_hybrid_returns_exact_unscaled_rrf_score(monkeypatch):
+    id1 = uuid.uuid4()
+    id2 = uuid.uuid4()
+    id3 = uuid.uuid4()
+
+    # Simulate exact vector_rank=3 and fts_rank=4 behavior (as seen for Dune)
+    vec_rows = [
+        SimpleNamespace(id=id1, title="A", description="d", genre="Sci-Fi", language="English", rating=7.0, poster_url=None, release_date="2024-01-01", similarity=0.60),
+        SimpleNamespace(id=id2, title="B", description="d", genre="Sci-Fi", language="English", rating=7.0, poster_url=None, release_date="2024-01-01", similarity=0.59),
+        SimpleNamespace(id=id3, title="Target", description="d", genre="Sci-Fi", language="English", rating=7.0, poster_url=None, release_date="2024-01-01", similarity=0.58),
+    ]
+    fts_rows = [
+        SimpleNamespace(id=uuid.uuid4(), title="F1", description="d", genre="Drama", language="English", rating=8.0, poster_url=None, release_date="2024-01-01", rank=0.1),
+        SimpleNamespace(id=uuid.uuid4(), title="F2", description="d", genre="Drama", language="English", rating=8.0, poster_url=None, release_date="2024-01-01", rank=0.1),
+        SimpleNamespace(id=uuid.uuid4(), title="F3", description="d", genre="Drama", language="English", rating=8.0, poster_url=None, release_date="2024-01-01", rank=0.1),
+        SimpleNamespace(id=id3, title="Target", description="d", genre="Sci-Fi", language="English", rating=7.0, poster_url=None, release_date="2024-01-01", rank=0.1),
+    ]
+
+    mock_db = MagicMock()
+    mock_db.execute.side_effect = [
+        MagicMock(first=MagicMock(return_value=(1,))),
+        MagicMock(fetchall=MagicMock(return_value=vec_rows)),
+        MagicMock(fetchall=MagicMock(return_value=fts_rows)),
+    ]
+    monkeypatch.setattr("app.services.embedding_service.EmbeddingService.embed_text", lambda *a, **kw: [0.0] * 384)
+
+    results = RetrievalService.search_hybrid(mock_db, query="space travel", limit=5, hybrid=True)
+    max_possible_rrf = (0.7 + 0.3) / (60 + 1)
+    assert all(0.0 < r.similarity_score <= max_possible_rrf for r in results)
+    target = next(r for r in results if r.id == id3)
+    expected_rrf = round(0.7 / (60 + 3) + 0.3 / (60 + 4), 6)
+    assert target.similarity_score == expected_rrf
+    assert target.retrieval_method == "hybrid"

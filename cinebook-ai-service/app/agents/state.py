@@ -13,6 +13,14 @@ class AgentState(TypedDict):
     intent: Optional[str]
     query: str
     tool_calls: List[Dict[str, Any]]
-    recommended_movies: List[Dict[str, Any]]
+    executed_tools: Annotated[List[Dict[str, Any]], operator.add]
+    recommended_movies: Annotated[List[Dict[str, Any]], operator.add]
+    token_usage: Annotated[List[Dict[str, int]], operator.add]
+    providers_used: Annotated[List[str], operator.add]
+    provider_fallback: bool
+    used_fallback: bool
+    retry_count: int
+    llm_error: Optional[str]
+    allow_fallback: bool
     iteration_count: int
     final_response: Optional[str]

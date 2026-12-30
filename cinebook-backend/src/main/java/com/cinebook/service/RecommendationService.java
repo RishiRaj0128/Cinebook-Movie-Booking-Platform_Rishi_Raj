@@ -6,10 +6,15 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -57,6 +62,15 @@ public class RecommendationService {
     @Value("${spring.ai.openai.api-key:}")
     private String groqApiKey;
 
+    @Value("${cinebook.huggingface.base-url:https://router.huggingface.co/v1}")
+    private String hfBaseUrl;
+
+    @Value("${cinebook.huggingface.token:}")
+    private String hfToken;
+
+    @Value("${cinebook.huggingface.model:Qwen/Qwen2.5-72B-Instruct}")
+    private String hfModel;
+
     public boolean isRelevantToCineBook(String query) {
         if (query == null || query.isBlank()) {
             return false;
@@ -70,9 +84,7 @@ public class RecommendationService {
             return false;
         }
 
-        boolean hasDomainKeyword = DOMAIN_KEYWORDS.stream().anyMatch(lower::contains);
-        String[] words = lower.trim().split("\\W+");
-        return words.length < 3 || hasDomainKeyword;
+        return !OFF_TOPIC_PATTERN.matcher(lower).find() || mentionsCinema;
     }
 
     public String recommendMovies(String userPreference) {
@@ -81,12 +93,6 @@ public class RecommendationService {
         }
 
         List<Movie> activeMovies = movieRepository.findByIsActiveTrueOrderByReleaseDateDesc();
-
-        if (groqApiKey == null || groqApiKey.isBlank()
-                || groqApiKey.contains("YOUR_GROQ_API_KEY")
-                || groqApiKey.startsWith("mock")) {
-            return buildLocalCatalogRecommendation(userPreference, activeMovies);
-        }
 
         String catalogStr = activeMovies.stream()
                 .limit(25)
@@ -109,19 +115,85 @@ public class RecommendationService {
 
         String userPrompt = "Movie Catalog:\n" + catalogStr + "\n\nUser Preference: " + userPreference;
 
-        try {
-            return CompletableFuture
-                    .supplyAsync(() -> chatClientBuilder.build()
-                            .prompt()
-                            .system(systemMessage)
-                            .user(userPrompt)
-                            .call()
-                            .content())
-                    .get(6, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            log.warn("Spring AI call failed or timed out (using catalog-aware local recommendation): {}", e.getMessage());
-            return buildLocalCatalogRecommendation(userPreference, activeMovies);
+        boolean groqConfigured = groqApiKey != null && !groqApiKey.isBlank()
+                && !groqApiKey.contains("YOUR_GROQ_API_KEY")
+                && !groqApiKey.startsWith("mock");
+
+        if (groqConfigured) {
+            try {
+                return CompletableFuture
+                        .supplyAsync(() -> chatClientBuilder.build()
+                                .prompt()
+                                .system(systemMessage)
+                                .user(userPrompt)
+                                .functions("searchCineBookCatalog")
+                                .call()
+                                .content())
+                        .get(15, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                log.warn("RecommendationService Groq Spring AI call failed ({}); checking Hugging Face failover", e.getMessage());
+            }
+        } else {
+            log.warn("RecommendationService GROQ_API_KEY missing or placeholder; checking Hugging Face failover");
         }
+
+        if (hasValidHfToken()) {
+            try {
+                log.warn("RecommendationService failing over to Hugging Face Inference Router ({})", hfModel);
+                return callHuggingFaceRouter(systemMessage, userPrompt);
+            } catch (Exception hfEx) {
+                log.warn("RecommendationService Hugging Face failover failed ({}); using local catalog recommender", hfEx.getMessage());
+            }
+        }
+
+        log.warn("RecommendationService falling back to local catalog recommender (no live LLM provider succeeded)");
+        return buildLocalCatalogRecommendation(userPreference, activeMovies);
+    }
+
+    private boolean hasValidHfToken() {
+        return hfToken != null && !hfToken.isBlank()
+                && !hfToken.startsWith("mock")
+                && !hfToken.toLowerCase().contains("your_huggingface_token");
+    }
+
+    @SuppressWarnings("unchecked")
+    private String callHuggingFaceRouter(String systemMessage, String userPrompt) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(10));
+        factory.setReadTimeout(Duration.ofSeconds(20));
+
+        RestClient client = RestClient.builder()
+                .baseUrl(hfBaseUrl.endsWith("/") ? hfBaseUrl.substring(0, hfBaseUrl.length() - 1) : hfBaseUrl)
+                .requestFactory(factory)
+                .defaultHeader("Authorization", "Bearer " + hfToken.trim())
+                .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .build();
+
+        Map<String, Object> body = Map.of(
+                "model", hfModel,
+                "temperature", 0.3,
+                "max_tokens", 1024,
+                "messages", List.of(
+                        Map.of("role", "system", "content", systemMessage),
+                        Map.of("role", "user", "content", userPrompt)
+                )
+        );
+
+        Map<String, Object> resp = client.post()
+                .uri("/chat/completions")
+                .body(body)
+                .retrieve()
+                .body(Map.class);
+        if (resp != null && resp.get("choices") instanceof List<?> choices && !choices.isEmpty()) {
+            Object first = choices.get(0);
+            if (first instanceof Map<?, ?> choiceMap && choiceMap.get("message") instanceof Map<?, ?> msgMap) {
+                Object content = msgMap.get("content");
+                if (content != null && !content.toString().isBlank()) {
+                    return content.toString();
+                }
+            }
+        }
+        throw new IllegalStateException("Empty content returned by Hugging Face Inference Router");
     }
 
     private String buildLocalCatalogRecommendation(String userPreference, List<Movie> activeMovies) {

@@ -62,7 +62,7 @@
 - **H2 In-Memory Database**: Local and testing database fallback configured via `application-local.yml:3` and `application-test.yml:2`.
 - **Redis**: Configured via `REDIS_HOST`, `REDIS_PORT` (`application.yml:46-47`).
 - **The Movie Database (TMDB)**: REST API integration configured via `TMDB_API_KEY`, `TMDB_BASE_URL` (`application.yml:84-85`).
-- **Groq AI (Llama 3.3 70B)**: OpenAI-compatible LLM endpoint configured via `GROQ_BASE_URL`, `GROQ_API_KEY`, `GROQ_MODEL` (`application.yml:63-67`).
+- **Groq AI (`qwen/qwen3.8-27b`)**: OpenAI-compatible LLM endpoint configured via `GROQ_BASE_URL`, `GROQ_API_KEY`, `GROQ_MODEL` (`application.yml:63-67`).
 - **Razorpay**: Gateway integration configured via `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` (`application.yml:78-80`).
 - **SMTP Mail Server**: Gmail SMTP configured via `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER`, `MAIL_PASSWORD` (`application.yml:50-53`).
 
@@ -84,7 +84,7 @@
 | **Distributed Saga Orchestration** | **VERIFIED** | `BookingPaymentSagaCoordinator.java:40-110`, `SagaOrchestrator.java:25-95` | Coordinates multi-step transaction steps (`ReserveSeatStep`, `DebitWalletStep`, `ConfirmBookingStep`). On downstream failure, rolls back by executing inverse compensations (`ReleaseSeatStep`, `RefundWalletStep`). |
 | **Stuck Transaction Sweep Job** | **VERIFIED** | `PaymentEngineService.java:260-295`, `PaymentController.java:105-110` | Scans transactions stranded in `PROCESSING` status beyond threshold (default 300s). Transitions state deterministically to `FAILED` with trigger `SWEEP_TIMEOUT` and cancels the booking. |
 | **Universal QR Gate Pass Engine** | **VERIFIED** | `ZXingUtil.java:20-55`, `BookingController.java:85-95` | Generates uncompressed plain-text JSON QR codes. Authenticates ticket validation via public REST endpoint `GET /api/bookings/public/{id}` without requiring login. |
-| **AI Movie Recommendation Assistant** | **VERIFIED** | `RecommendationService.java:25-60`, `AiController.java:20-30` | Integrates Spring AI `OpenAiChatModel` with Groq Llama 3.3 70B (`llama-3.3-70b-versatile`) to generate movie recommendations from natural language queries. |
+| **AI Movie Recommendation Assistant** | **VERIFIED** | `RecommendationService.java:25-60`, `AiController.java:20-30` | Integrates Spring AI `OpenAiChatModel` with Groq `qwen/qwen3.8-27b` to generate movie recommendations from natural language queries. |
 | **Dynamic Tiered Seat Pricing** | **VERIFIED** | `PricingUtil.java:15-40` | Computes seat price using multipliers: Regular ($1.0\times$), Premium ($1.4\times$), Recliner ($1.8\times$), plus weekend multipliers ($1.2\times$). |
 | **Distributed Redis Cache** | **CLAIMED-ONLY** | `application.yml:42`, `docker-compose.yml:6-8` | Redis container and starter exist, but `application.yml:42` explicitly sets `spring.cache.type: simple` (in-memory). Redis is NOT actively used for caching or sessions in Java code. |
 | **AWS Cloud Infrastructure (Live)** | **CLAIMED-ONLY** | Mentioned in prompt / README narrative | No Terraform, CloudFormation, or active AWS assets exist in the codebase. Earlier deployment was deleted. |
@@ -305,7 +305,7 @@ The following metrics were explicitly checked against the codebase:
 | **Automation** | GitHub Actions and Dependabot automation. Root Makefile and deployment scripts are absent. | **PARTIAL** |
 | **Cost Awareness** | HikariCP pool sized to 5 connections for serverless DB; JVM memory tuned for Render's 512MB RAM free tier; serverless architecture on Render + Netlify. | **VERIFIED** (`application.yml:19`, `Dockerfile:22`) |
 | **Tools Built for Developers** | Universal plain-text QR ticket generator and unauthenticated gate validation API (`/api/bookings/public/{id}`); TMDB catalog sync API (`/api/tmdb/sync`). | **VERIFIED** |
-| **LLM / AI Integration** | Spring AI OpenAI starter integrated with Groq Llama 3.3 70B (`llama-3.3-70b-versatile`) for conversational movie recommendations. | **VERIFIED** (`RecommendationService.java`, `AiController.java`) |
+| **LLM / AI Integration** | Spring AI OpenAI starter integrated with Groq `qwen/qwen3.8-27b` for conversational movie recommendations. | **VERIFIED** (`RecommendationService.java`, `AiController.java`) |
 | **Design Documentation** | High-quality `README.md`, `INCIDENTS.md`, `PAYMENT_FP_NOTES.md`, `.github/QUALITY_POLICY.md`. Operational runbooks (`docs/runbook.md`) are missing. | **VERIFIED / PARTIAL** |
 
 ---
