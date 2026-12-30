@@ -414,6 +414,72 @@ def test_booking_quote_multiple_shows_and_pricing_util_half_paisa():
         assert "total_amount_inr" not in ambig["output"]
 
 
+def test_booking_quote_detects_different_price_beyond_first_10_shows():
+    engine = create_engine("sqlite:///:memory:")
+    for tbl in (Movie.__table__, Theater.__table__, Screen.__table__, Show.__table__):
+        tbl.create(engine)
+    Session = sessionmaker(bind=engine)
+
+    with Session() as sqlite_db:
+        movie = Movie(
+            id=uuid.uuid4(),
+            title="Interstellar",
+            description="Space exploration",
+            duration_minutes=169,
+            genre="Science Fiction",
+            language="English",
+            rating=8.7,
+            release_date=datetime(2014, 11, 7),
+            is_active=True,
+        )
+        theater = Theater(id=uuid.uuid4(), name="PVR IMAX", city="Mumbai", address="Mumbai")
+        screen = Screen(id=uuid.uuid4(), theater_id=theater.id, name="IMAX 1", total_rows=5, total_columns=8)
+        base_start = datetime.now() + timedelta(hours=2)
+
+        shows = []
+        for idx in range(10):
+            s = base_start + timedelta(hours=idx)
+            shows.append(
+                Show(
+                    id=uuid.uuid4(),
+                    movie_id=movie.id,
+                    screen_id=screen.id,
+                    start_time=s,
+                    end_time=s + timedelta(minutes=170),
+                    base_price=30000,
+                    is_active=True,
+                )
+            )
+        # 11th show has a different price (45000 paise)
+        s11 = base_start + timedelta(hours=10)
+        shows.append(
+            Show(
+                id=uuid.uuid4(),
+                movie_id=movie.id,
+                screen_id=screen.id,
+                start_time=s11,
+                end_time=s11 + timedelta(minutes=170),
+                base_price=45000,
+                is_active=True,
+            )
+        )
+        sqlite_db.add_all([movie, theater, screen, *shows])
+        sqlite_db.commit()
+
+        res = AgentTools.execute_tool(
+            tool_name="calculate_booking_quote",
+            arguments_json=json.dumps({"num_tickets": 2, "ticket_tier": "REGULAR", "movie_title": "Interstellar"}),
+            db=sqlite_db,
+        )
+        assert res["status"] == "SUCCESS"
+        out = res["output"]
+        assert out["needs_clarification"] is True
+        assert "which show" in out["message"].lower()
+        assert out["distinct_prices_inr"] == [300.0, 450.0]
+        assert len(out["matching_shows"]) == 10
+        assert "total_amount_inr" not in out
+
+
 def test_groq_rpd_and_error_failover_paths(monkeypatch, caplog):
     import sys
     import types

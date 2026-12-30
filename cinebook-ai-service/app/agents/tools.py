@@ -274,16 +274,16 @@ class AgentTools:
                         price_query = price_query.filter(Movie.title.ilike(f"%{args.movie_title.strip()}%"))
                     if has_city:
                         price_query = price_query.filter(Theater.city.ilike(f"%{args.city.strip()}%"))
-                    matched_rows = price_query.order_by(Show.start_time.asc()).limit(10).all()
                     distinct_prices = sorted({
-                        int(show.base_price)
-                        for show, _m, _s, _t in matched_rows
-                        if show.base_price is not None
+                        int(row[0])
+                        for row in price_query.with_entities(Show.base_price).distinct().all()
+                        if row[0] is not None
                     })
                     if len(distinct_prices) == 1:
                         base_paise = distinct_prices[0]
                         price_source = "database_show"
                     elif len(distinct_prices) > 1:
+                        matched_rows = price_query.order_by(Show.start_time.asc()).limit(10).all()
                         ambiguous_shows = [
                             {
                                 "show_id": str(show.id),
@@ -302,6 +302,7 @@ class AgentTools:
                     result_data = {
                         "needs_clarification": True,
                         "message": "Multiple matching shows have different base prices. Please ask the user which show they want before calculating a quote.",
+                        "distinct_prices_inr": [round(p / 100.0, 2) for p in distinct_prices],
                         "matching_shows": ambiguous_shows,
                         "num_tickets": args.num_tickets,
                         "tier": tier,
