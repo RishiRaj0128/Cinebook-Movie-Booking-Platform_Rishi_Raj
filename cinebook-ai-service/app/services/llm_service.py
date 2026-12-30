@@ -1,20 +1,39 @@
 import json
+import time
 from typing import List, Dict, Any, Optional
 from app.config import settings
 from app.core.logging import logger
-from app.agents.prompts import SYSTEM_AGENT_PROMPT
 from app.agents.guardrails import check_domain_guardrail
+
+
+def _extract_retry_after_seconds(exc: Exception, attempt: int) -> float:
+    """Computes bounded exponential backoff respecting Retry-After header when present."""
+    response = getattr(exc, "response", None)
+    if response is not None:
+        headers = getattr(response, "headers", None) or {}
+        retry_after = headers.get("retry-after") or headers.get("Retry-After")
+        if retry_after:
+            try:
+                return min(30.0, max(0.5, float(retry_after)))
+            except ValueError:
+                pass
+    return min(20.0, 2.0 * (2 ** attempt))
+
 
 class LLMService:
     @staticmethod
     def call_llm(
         messages: List[Dict[str, Any]],
         tools: Optional[List[Dict[str, Any]]] = None,
-        temperature: float = 0.3
+        temperature: float = 0.3,
+        allow_fallback: bool = True,
+        max_rate_limit_retries: int = 3,
     ) -> Dict[str, Any]:
         """
         Sends conversational messages and optional tool definitions to Groq LLM.
-        Falls back to deterministic rule-based tool-selector if running without API key.
+        Respects Groq rate limits with bounded retries.
+        When allow_fallback=True, falls back to deterministic reasoning if key is missing/offline.
+        When allow_fallback=False (live evaluation mode), never masks missing keys or API failures.
         """
         last_user_msg = ""
         for m in reversed(messages):
@@ -27,53 +46,111 @@ class LLMService:
             return {
                 "content": guard_refusal,
                 "tool_calls": [],
-                "finish_reason": "stop"
+                "finish_reason": "stop",
+                "used_fallback": False,
+                "retry_count": 0,
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                "error": None,
             }
 
-        if not settings.GROQ_API_KEY or settings.GROQ_API_KEY.startswith("mock") or "YOUR_GROQ_API_KEY" in settings.GROQ_API_KEY:
+        has_valid_key = bool(
+            settings.GROQ_API_KEY
+            and not settings.GROQ_API_KEY.startswith("mock")
+            and "YOUR_GROQ_API_KEY" not in settings.GROQ_API_KEY
+        )
+        if not has_valid_key:
+            if not allow_fallback:
+                return {
+                    "content": "",
+                    "tool_calls": [],
+                    "finish_reason": "error",
+                    "used_fallback": True,
+                    "retry_count": 0,
+                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                    "error": "GROQ_API_KEY is missing or placeholder while allow_fallback=False",
+                }
             logger.info("Using local deterministic tool-selection reasoning (no valid Groq key configured).")
             return LLMService._mock_reasoning(messages)
 
-        try:
-            from groq import Groq
-            client = Groq(
-                api_key=settings.GROQ_API_KEY,
-                timeout=min(float(settings.GROQ_TIMEOUT_SECONDS), 8.0),
-                max_retries=0,
-            )
+        from groq import Groq
 
-            kwargs: Dict[str, Any] = {
-                "model": settings.GROQ_MODEL,
-                "messages": messages,
-                "temperature": temperature,
-                "max_tokens": settings.GROQ_MAX_TOKENS,
-                "timeout": min(float(settings.GROQ_TIMEOUT_SECONDS), 8.0),
-            }
-            if tools:
-                kwargs["tools"] = tools
-                kwargs["tool_choice"] = "auto"
+        client = Groq(
+            api_key=settings.GROQ_API_KEY,
+            timeout=min(float(settings.GROQ_TIMEOUT_SECONDS), 12.0),
+            max_retries=0,
+        )
 
-            completion = client.chat.completions.create(**kwargs)
-            choice = completion.choices[0].message
+        kwargs: Dict[str, Any] = {
+            "model": settings.GROQ_MODEL,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": settings.GROQ_MAX_TOKENS,
+            "timeout": min(float(settings.GROQ_TIMEOUT_SECONDS), 12.0),
+        }
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
 
-            tool_calls = []
-            if choice.tool_calls:
-                for tc in choice.tool_calls:
-                    tool_calls.append({
-                        "id": tc.id,
-                        "name": tc.function.name,
-                        "arguments": tc.function.arguments
-                    })
+        retry_count = 0
+        last_error: Optional[str] = None
+        for attempt in range(max_rate_limit_retries + 1):
+            try:
+                completion = client.chat.completions.create(**kwargs)
+                choice = completion.choices[0].message
 
+                tool_calls = []
+                if choice.tool_calls:
+                    for tc in choice.tool_calls:
+                        tool_calls.append({
+                            "id": tc.id,
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments,
+                        })
+
+                usage_obj = getattr(completion, "usage", None)
+                usage = {
+                    "prompt_tokens": int(getattr(usage_obj, "prompt_tokens", 0) or 0),
+                    "completion_tokens": int(getattr(usage_obj, "completion_tokens", 0) or 0),
+                    "total_tokens": int(getattr(usage_obj, "total_tokens", 0) or 0),
+                }
+
+                return {
+                    "content": choice.content or "",
+                    "tool_calls": tool_calls,
+                    "finish_reason": completion.choices[0].finish_reason,
+                    "used_fallback": False,
+                    "retry_count": retry_count,
+                    "usage": usage,
+                    "error": None,
+                }
+            except Exception as e:
+                last_error = str(e)
+                status_code = getattr(e, "status_code", None)
+                is_rate_limit = status_code == 429 or "rate_limit" in last_error.lower() or "429" in last_error
+                if is_rate_limit and attempt < max_rate_limit_retries:
+                    delay = _extract_retry_after_seconds(e, attempt)
+                    retry_count += 1
+                    logger.warning(f"Groq rate limit encountered (attempt {attempt + 1}); retrying in {delay:.1f}s")
+                    time.sleep(delay)
+                    continue
+                logger.error(f"Groq API completion failed: {last_error}", exc_info=True)
+                break
+
+        if not allow_fallback:
             return {
-                "content": choice.content or "",
-                "tool_calls": tool_calls,
-                "finish_reason": completion.choices[0].finish_reason
+                "content": "",
+                "tool_calls": [],
+                "finish_reason": "error",
+                "used_fallback": True,
+                "retry_count": retry_count,
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                "error": last_error or "Groq API completion failed",
             }
-        except Exception as e:
-            logger.error(f"Groq API completion failed: {str(e)}", exc_info=True)
-            # Fall back to local tool selector rather than crashing the user request
-            return LLMService._mock_reasoning(messages)
+
+        fallback = LLMService._mock_reasoning(messages)
+        fallback["retry_count"] = retry_count
+        fallback["error"] = last_error
+        return fallback
 
     @staticmethod
     def _mock_reasoning(messages: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -92,7 +169,22 @@ class LLMService:
             return {
                 "content": guard_refusal,
                 "tool_calls": [],
-                "finish_reason": "stop"
+                "finish_reason": "stop",
+                "used_fallback": False,
+                "retry_count": 0,
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                "error": None,
+            }
+
+        def _fb(content: str, tool_calls: List[Dict[str, Any]], finish_reason: str) -> Dict[str, Any]:
+            return {
+                "content": content,
+                "tool_calls": tool_calls,
+                "finish_reason": finish_reason,
+                "used_fallback": True,
+                "retry_count": 0,
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                "error": None,
             }
 
         # Check if previous message already had tool output and format concrete results
@@ -100,7 +192,6 @@ class LLMService:
         if tool_msgs:
             try:
                 last_tool = tool_msgs[-1]
-                tool_name = last_tool.get("name", "")
                 parsed = json.loads(last_tool.get("content", "[]"))
                 if isinstance(parsed, list) and parsed:
                     lines = []
@@ -112,115 +203,111 @@ class LLMService:
                             rating_str = f" ★ {rating}" if rating else ""
                             lines.append(f"• **{item['title']}** ({genre}{' • ' + lang if lang else ''}{rating_str})")
                     if lines:
-                        return {
-                            "content": "Here are top matching CineBook catalog titles:\n" + "\n".join(lines) + "\n\nClick any movie card to view showtimes and 3D seats!",
-                            "tool_calls": [],
-                            "finish_reason": "stop"
-                        }
+                        return _fb(
+                            "Here are top matching CineBook catalog titles:\n" + "\n".join(lines) + "\n\nClick any movie card to view showtimes and 3D seats!",
+                            [],
+                            "stop",
+                        )
                 elif isinstance(parsed, dict):
                     if "available_slots" in parsed:
-                        slots = ", ".join(f"{s['theater']} ({s['screen']} @ {s['time']}, ₹{s['price_inr']})" for s in parsed["available_slots"][:3])
-                        return {
-                            "content": f"**Showtimes in {parsed.get('city', 'your city')}** for **{parsed.get('movie', 'Featured Movies')}**: {slots}.",
-                            "tool_calls": [],
-                            "finish_reason": "stop"
-                        }
+                        slots_list = parsed["available_slots"][:3]
+                        if slots_list:
+                            slots = ", ".join(
+                                f"{s['theater']} ({s['screen']} @ {s['start_time']}, ₹{s['regular_inr']})"
+                                for s in slots_list
+                            )
+                            return _fb(
+                                f"**Showtimes in {parsed.get('city', 'your city')}** for **{parsed.get('movie', 'Featured Movies')}**: {slots}.",
+                                [],
+                                "stop",
+                            )
+                        return _fb(
+                            f"No active showtimes found for {parsed.get('movie', 'that title')} in {parsed.get('city', 'your city')}.",
+                            [],
+                            "stop",
+                        )
                     if "total_amount_inr" in parsed:
-                        return {
-                            "content": f"**Ticket Quote ({parsed['num_tickets']} × {parsed['tier']})**: Subtotal ₹{parsed['subtotal_inr']} + Convenience ₹{parsed['convenience_fee_inr']} + GST ₹{parsed['gst_18_percent_inr']} = **Total ₹{parsed['total_amount_inr']}**.",
-                            "tool_calls": [],
-                            "finish_reason": "stop"
-                        }
+                        return _fb(
+                            f"**Ticket Quote ({parsed['num_tickets']} × {parsed['tier']})**: Subtotal ₹{parsed['subtotal_inr']} + Convenience ₹{parsed['convenience_fee_inr']} + GST ₹{parsed['gst_18_percent_inr']} = **Total ₹{parsed['total_amount_inr']}**.",
+                            [],
+                            "stop",
+                        )
             except Exception:
                 pass
-            return {
-                "content": "Based on our live catalog search, here are top matching titles and show details that align with your request. Let me know if you want showtimes, pricing, or help with 3D seat selection!",
-                "tool_calls": [],
-                "finish_reason": "stop"
-            }
+            return _fb(
+                "Based on our live catalog search, here are top matching titles and show details that align with your request. Let me know if you want showtimes, pricing, or help with 3D seat selection!",
+                [],
+                "stop",
+            )
 
         if any(w in last_user_msg for w in ["fair exchange", "resale", "waitlist", "scalping"]):
-            return {
-                "content": (
-                    "**CineBook Fair Exchange** lets ticket holders resell confirmed tickets strictly at **face value** (zero scalping markup). "
-                    "When purchased, the seller's old QR pass is invalidated and a fresh QR pass is issued to the buyer. "
-                    "Click **Fair Exchange** in the top navbar to browse listings or join a sold-out show waitlist!"
-                ),
-                "tool_calls": [],
-                "finish_reason": "stop"
-            }
+            return _fb(
+                "**CineBook Fair Exchange** lets ticket holders resell confirmed tickets strictly at **face value** (zero scalping markup). "
+                "When purchased, the seller's old QR pass is invalidated and a fresh QR pass is issued to the buyer. "
+                "Click **Fair Exchange** in the top navbar to browse listings or join a sold-out show waitlist!",
+                [],
+                "stop",
+            )
 
         if any(w in last_user_msg for w in ["split", "group", "bill", "friends"]):
-            return {
-                "content": (
-                    "**Split & Hold (Split the Bill)** lets you select 2–6 seats in the **3D Auditorium** and click **Split & Hold**. "
-                    "Seats lock for **10 minutes** while each friend opens the shared link, claims their seat, and pays only their individual share!"
-                ),
-                "tool_calls": [],
-                "finish_reason": "stop"
-            }
+            return _fb(
+                "**Split & Hold (Split the Bill)** lets you select 2–6 seats in the **3D Auditorium** and click **Split & Hold**. "
+                "Seats lock for **10 minutes** while each friend opens the shared link, claims their seat, and pays only their individual share!",
+                [],
+                "stop",
+            )
 
         if any(w in last_user_msg for w in ["snack", "interval", "popcorn", "nachos"]):
-            return {
-                "content": (
-                    "**Interval Express Snacks** lets you pre-order Caramel Popcorn, Queso Nachos, Churros, or Combos directly inside the Seat Map checkout so they're delivered at intermission!"
-                ),
-                "tool_calls": [],
-                "finish_reason": "stop"
-            }
+            return _fb(
+                "**Interval Express Snacks** lets you pre-order Caramel Popcorn, Queso Nachos, Churros, or Combos directly inside the Seat Map checkout so they're delivered at intermission!",
+                [],
+                "stop",
+            )
 
         # Intent-based mock tool selector
         if any(w in last_user_msg for w in ["search", "find", "sci-fi", "thriller", "action", "movie"]):
-            return {
-                "content": "",
-                "tool_calls": [
-                    {
-                        "id": "mock-tc-1",
-                        "name": "search_movies",
-                        "arguments": json.dumps({"query": last_user_msg, "limit": 3})
-                    }
-                ],
-                "finish_reason": "tool_calls"
-            }
+            return _fb(
+                "",
+                [{
+                    "id": "mock-tc-1",
+                    "name": "search_movies",
+                    "arguments": json.dumps({"query": last_user_msg, "limit": 3}),
+                }],
+                "tool_calls",
+            )
         elif any(w in last_user_msg for w in ["recommend", "suggest", "popular"]):
-            return {
-                "content": "",
-                "tool_calls": [
-                    {
-                        "id": "mock-tc-2",
-                        "name": "get_recommendations",
-                        "arguments": json.dumps({"limit": 3})
-                    }
-                ],
-                "finish_reason": "tool_calls"
-            }
+            return _fb(
+                "",
+                [{
+                    "id": "mock-tc-2",
+                    "name": "get_recommendations",
+                    "arguments": json.dumps({"limit": 3}),
+                }],
+                "tool_calls",
+            )
         elif any(w in last_user_msg for w in ["showtime", "theater", "screen", "time"]):
-            return {
-                "content": "",
-                "tool_calls": [
-                    {
-                        "id": "mock-tc-3",
-                        "name": "get_showtimes",
-                        "arguments": json.dumps({"movie_title": "Interstellar", "city": "Mumbai"})
-                    }
-                ],
-                "finish_reason": "tool_calls"
-            }
+            return _fb(
+                "",
+                [{
+                    "id": "mock-tc-3",
+                    "name": "get_showtimes",
+                    "arguments": json.dumps({"movie_title": "Dune", "city": "Mumbai"}),
+                }],
+                "tool_calls",
+            )
         elif any(w in last_user_msg for w in ["price", "cost", "quote", "ticket"]):
-            return {
-                "content": "",
-                "tool_calls": [
-                    {
-                        "id": "mock-tc-4",
-                        "name": "calculate_booking_quote",
-                        "arguments": json.dumps({"num_tickets": 2, "ticket_tier": "REGULAR"})
-                    }
-                ],
-                "finish_reason": "tool_calls"
-            }
+            return _fb(
+                "",
+                [{
+                    "id": "mock-tc-4",
+                    "name": "calculate_booking_quote",
+                    "arguments": json.dumps({"num_tickets": 2, "ticket_tier": "REGULAR"}),
+                }],
+                "tool_calls",
+            )
         else:
-            return {
-                "content": "Welcome to CineBook! I am your AI movie concierge. I can search our catalog, check showtimes, curate personalized recommendations, and calculate ticket quotes. What would you like to watch today?",
-                "tool_calls": [],
-                "finish_reason": "stop"
-            }
+            return _fb(
+                "Welcome to CineBook! I am your AI movie concierge. I can search our catalog, check showtimes, curate personalized recommendations, and calculate ticket quotes. What would you like to watch today?",
+                [],
+                "stop",
+            )
