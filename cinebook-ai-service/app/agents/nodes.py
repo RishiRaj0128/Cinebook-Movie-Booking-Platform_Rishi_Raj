@@ -90,7 +90,9 @@ def agent_reasoning_node(state: AgentState) -> Dict[str, Any]:
 
 def execute_tools_node(state: AgentState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
     """Executes selected tools safely through AgentTools using DB passed via RunnableConfig."""
-    db = (config or {}).get("configurable", {}).get("db")
+    configurable = (config or {}).get("configurable", {})
+    db = configurable.get("db")
+    reference_time = configurable.get("reference_time")
     executed_tools = []
     tool_messages = []
     recommended_movies = []
@@ -105,6 +107,7 @@ def execute_tools_node(state: AgentState, config: Optional[RunnableConfig] = Non
             db=db,
             user_id=state.get("user_id"),
             session_id=state.get("session_id"),
+            reference_time=reference_time,
         )
 
         parsed_args = (
@@ -119,6 +122,7 @@ def execute_tools_node(state: AgentState, config: Optional[RunnableConfig] = Non
             "arguments": parsed_args,
             "status": exec_result["status"],
             "duration_ms": exec_result["duration_ms"],
+            "output": exec_result.get("output"),
         })
 
         output_data = exec_result.get("output", {})

@@ -26,6 +26,7 @@ class RecommendationsArgs(BaseModel):
 class ShowtimesArgs(BaseModel):
     movie_title: Optional[str] = Field(None, description="Movie title to check showtimes for")
     city: Optional[str] = Field(default="Mumbai", description="City name (e.g. Mumbai, Delhi, Bengaluru)")
+    date: Optional[str] = Field(None, description="Optional date filter in YYYY-MM-DD format")
 
 class BookingQuoteArgs(BaseModel):
     num_tickets: int = Field(default=2, ge=1, le=10, description="Number of tickets")
@@ -95,7 +96,8 @@ class AgentTools:
         arguments_json: str,
         db: Session,
         user_id: Optional[uuid.UUID] = None,
-        session_id: Optional[uuid.UUID] = None
+        session_id: Optional[uuid.UUID] = None,
+        reference_time: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         """
         Executes a validated allowlisted tool, tracks execution duration,
@@ -176,11 +178,13 @@ class AgentTools:
                     result_data = {
                         "city": args.city,
                         "movie": args.movie_title,
+                        "date": args.date,
                         "available_slots": [],
+                        "total_shows_found": 0,
                         "error": "Database session unavailable for live showtime lookup.",
                     }
                 else:
-                    now = datetime.now()
+                    ref_now = reference_time or datetime.now()
                     base_query = (
                         db.query(Show, Movie, Screen, Theater)
                         .join(Movie, Show.movie_id == Movie.id)
@@ -193,15 +197,27 @@ class AgentTools:
                     if args.movie_title and args.movie_title.strip():
                         base_query = base_query.filter(Movie.title.ilike(f"%{args.movie_title.strip()}%"))
 
-                    upcoming_rows = (
-                        base_query.filter(Show.start_time >= now)
-                        .order_by(Show.start_time.asc())
-                        .limit(8)
-                        .all()
-                    )
-                    rows = upcoming_rows or (
-                        base_query.order_by(Show.start_time.desc()).limit(8).all()
-                    )
+                    if args.date and args.date.strip():
+                        try:
+                            target_day = datetime.strptime(args.date.strip(), "%Y-%m-%d")
+                        except ValueError:
+                            raise ValueError(f"Invalid date format '{args.date}'. Expected YYYY-MM-DD.")
+                        day_start = target_day.replace(hour=0, minute=0, second=0, microsecond=0)
+                        day_end = target_day.replace(hour=23, minute=59, second=59, microsecond=999999)
+                        rows = (
+                            base_query.filter(Show.start_time >= day_start, Show.start_time <= day_end)
+                            .order_by(Show.start_time.asc())
+                            .limit(8)
+                            .all()
+                        )
+                    else:
+                        rows = (
+                            base_query.filter(Show.start_time >= ref_now)
+                            .order_by(Show.start_time.asc())
+                            .limit(8)
+                            .all()
+                        )
+
                     available_slots = []
                     for show, movie, screen, theater in rows:
                         base_paise = int(show.base_price)
@@ -221,6 +237,8 @@ class AgentTools:
                     result_data = {
                         "city": args.city,
                         "movie": args.movie_title or (available_slots[0]["movie"] if available_slots else None),
+                        "date": args.date,
+                        "reference_time": ref_now.isoformat(),
                         "available_slots": available_slots,
                         "total_shows_found": len(available_slots),
                     }

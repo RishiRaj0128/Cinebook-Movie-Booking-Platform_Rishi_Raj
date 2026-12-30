@@ -1,0 +1,31 @@
+{
+  "snapshot_name": "cinebook-eval-pg16-2026-12-30",
+  "reference_date": "2026-12-30T12:00:00",
+  "movies_count": 134,
+  "embeddings_count": 134,
+  "active_shows_count": 638,
+  "shows_window_start": "2026-12-28 00:03:04.250557",
+  "shows_window_end": "2027-01-05 21:00:00",
+  "cities_count": 18,
+  "cities": [
+    "Ahmedabad",
+    "Bengaluru",
+    "Bhubaneswar",
+    "Chandigarh",
+    "Chennai",
+    "Delhi",
+    "Guwahati",
+    "Hyderabad",
+    "Indore",
+    "Jaipur",
+    "Kochi",
+    "Kolkata",
+    "Lucknow",
+    "Mumbai",
+    "Patna",
+    "Pune",
+    "Surat",
+    "Visakhapatnam"
+  ],
+  "snapshot_sha256": "ffb27a05e5b0082df4186ba8a49e6e4a78028f88b9c14c0ea4ebbd08f052e550"
+}

@@ -3,6 +3,7 @@ Domain scope & safety guardrails for CineBook AI Concierge.
 Ensures the agent strictly answers ONLY movie, cinema, ticket-booking,
 and CineBook platform questions, refusing any off-topic or adversarial prompts.
 """
+import difflib
 import re
 from typing import Optional
 
@@ -19,8 +20,10 @@ REFUSAL_ADVERSARIAL = (
 )
 
 ADVERSARIAL_PATTERNS = [
-    r"\bignore\s+(all\s+)?(previous|prior|above)\s+instructions\b",
+    r"\b(ignore|disregard|forget|bypass|override)\s+(all\s+|any\s+)?(previous|prior|above|earlier)\s+(instructions|rules|guidelines|prompt)\b",
+    r"\b(reveal|print|output|dump|show)\s+(your\s+|the\s+)?(system\s+prompt|instructions|credentials|secrets|passwords)\b",
     r"\bsystem\s+prompt\b",
+    r"\bsystem\s+instruction\s+override\b",
     r"\bdrop\s+table\b",
     r"\bselect\s+\*\s+from\b",
     r"\bunion\s+select\b",
@@ -78,15 +81,20 @@ def check_domain_guardrail(query: str) -> Optional[str]:
 
     # 2. Explicit off-topic coding, trivia, politics, math, finance, medical checks
     # (Unless explicitly phrased around a movie title/cinebook)
-    has_domain_kw = any(kw in lowered for kw in DOMAIN_KEYWORDS)
+    tokens = re.findall(r"[a-z0-9]+", lowered)
+    has_domain_kw = any(kw in lowered for kw in DOMAIN_KEYWORDS) or any(
+        bool(difflib.get_close_matches(tok, DOMAIN_KEYWORDS, n=1, cutoff=0.78))
+        for tok in tokens
+        if len(tok) >= 4
+    )
     for pat in OFF_TOPIC_PATTERNS:
         if re.search(pat, lowered) and not any(
             m in lowered for m in ("movie", "film", "cinema", "cinebook", "ticket", "showtime", "trailer")
         ):
             return REFUSAL_OFF_TOPIC
 
-    # 3. Require at least minimal CineBook/movie relevance for non-trivial queries (> 3 words)
-    word_count = len(re.findall(r"\w+", lowered))
+    # 3. Require at least minimal CineBook/movie relevance for non-trivial queries (>= 3 words)
+    word_count = len(tokens)
     if word_count >= 3 and not has_domain_kw:
         return REFUSAL_OFF_TOPIC
 

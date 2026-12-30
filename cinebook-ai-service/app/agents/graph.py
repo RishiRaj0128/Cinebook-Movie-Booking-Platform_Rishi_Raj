@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Dict, Any, List, Optional
 from langgraph.graph import StateGraph, START, END
 from sqlalchemy.orm import Session
@@ -82,6 +83,7 @@ class CineBookAgent:
         session_id: Optional[uuid.UUID] = None,
         chat_history: Optional[List[Dict[str, Any]]] = None,
         allow_fallback: bool = True,
+        reference_time: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         """Executes the compiled LangGraph StateGraph with bounded recursion."""
         history = chat_history or []
@@ -106,7 +108,7 @@ class CineBookAgent:
         final_state = COMPILED_GRAPH.invoke(
             initial_state,
             config={
-                "configurable": {"db": db},
+                "configurable": {"db": db, "reference_time": reference_time},
                 "recursion_limit": 16,
             },
         )

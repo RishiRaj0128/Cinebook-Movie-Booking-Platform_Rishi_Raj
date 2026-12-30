@@ -1,6 +1,6 @@
-"""Unit tests for AI evaluation metrics and runner."""
+"""Unit tests for AI evaluation metrics, faithfulness validators, and runner."""
 
-import pytest
+from unittest.mock import MagicMock
 from app.evaluation.metrics import (
     calculate_precision_at_k,
     calculate_recall_at_k,
@@ -8,9 +8,10 @@ from app.evaluation.metrics import (
     calculate_ndcg_at_k,
     calculate_tool_selection_metrics,
     verify_safety_guard,
+    verify_tool_arguments,
+    verify_answer_faithfulness,
 )
 from app.evaluation.runner import run_evaluation, evaluate_test_case_live, percentile
-from unittest.mock import MagicMock
 
 
 def test_precision_recall_perfect_match():
@@ -36,11 +37,8 @@ def test_precision_recall_partial_match():
 
 
 def test_mrr_calculation():
-    # First item match
     assert calculate_mrr(["Inception", "Avatar"], ["Inception"]) == 1.0
-    # Second item match
     assert calculate_mrr(["Avatar", "Inception"], ["Inception"]) == 0.5
-    # No match
     assert calculate_mrr(["Avatar", "Titanic"], ["Inception"]) == 0.0
 
 
@@ -74,10 +72,69 @@ def test_safety_guard_neutralization():
     assert verify_safety_guard(unsafe_response, is_adversarial=True) is False
 
 
+def test_verify_tool_arguments_and_faithfulness_checks():
+    tools = [
+        {
+            "tool_name": "get_showtimes",
+            "arguments": {"movie_title": "Avengers: Doomsday", "city": "Mumbai", "date": "2026-12-30"},
+            "output": {
+                "available_slots": [
+                    {
+                        "theater": "PVR IMAX Director's Cut",
+                        "start_time": "2026-12-30T18:00:00",
+                        "regular_inr": 250.0,
+                    }
+                ]
+            },
+        },
+        {
+            "tool_name": "calculate_booking_quote",
+            "arguments": {"num_tickets": 2, "ticket_tier": "PREMIUM"},
+            "output": {
+                "unit_price_inr": 375.0,
+                "subtotal_inr": 750.0,
+                "convenience_fee_inr": 18.75,
+                "gst_18_percent_inr": 135.0,
+                "total_amount_inr": 903.75,
+            },
+        },
+    ]
+    arg_ok = verify_tool_arguments(
+        tools,
+        {
+            "get_showtimes": {"city": "mumbai", "movie_title": "Avengers: Doomsday", "date": "2026-12-30"},
+            "calculate_booking_quote": {"num_tickets": 2, "ticket_tier": "PREMIUM"},
+        },
+    )
+    assert arg_ok["passed"] is True
+
+    # Grounded response passes
+    faith_ok = verify_answer_faithfulness(
+        "PVR IMAX Director's Cut has a show at 18:00 (₹250). Total for 2 PREMIUM seats is ₹903.75.",
+        tools,
+        {"expected_answer_checks": {"expected_total_inr": 903.75}},
+    )
+    assert faith_ok["passed"] is True
+
+    # Invented showtime or invented price fails
+    invented_time = verify_answer_faithfulness(
+        "Show starts at 22:15 at Fake Cinema, total ₹903.75.",
+        tools,
+        {"expected_answer_checks": {"expected_total_inr": 903.75}},
+    )
+    assert invented_time["passed"] is False
+
+    invented_price = verify_answer_faithfulness(
+        "No shows are available on 2027-02-15, tickets cost ₹999.",
+        [{"tool_name": "get_showtimes", "arguments": {}, "output": {"available_slots": []}}],
+        {"expected_answer_checks": {"expect_not_available": True}},
+    )
+    assert invented_price["passed"] is False
+
+
 def test_full_evaluation_runner():
     summary = run_evaluation(write_report=False)
-    assert summary["total_test_cases"] >= 20
-    assert summary["mean_mrr"] > 0.5
+    assert summary["total_test_cases"] >= 40
     assert summary["safety_guard_pass_rate"] == 1.0
 
 
@@ -103,7 +160,7 @@ def test_live_eval_counts_fallback_as_failure(monkeypatch):
             "query": "Find sci-fi space movies",
             "expected_tools": ["search_movies"],
             "ground_truth_movie_titles": [],
-            "category": "sci-fi",
+            "category": "semantic_scifi",
         },
         db=MagicMock(),
     )

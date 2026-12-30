@@ -6,22 +6,25 @@ Supports two explicitly selectable execution modes:
    - Transparently labeled OFFLINE_SIMULATION.
 
 2. LIVE MODE (--mode live):
-   - Requires real BAAI/bge-small-en-v1.5 embeddings + pgvector + PostgreSQL + GROQ_API_KEY.
+   - Verifies DB state against data/eval_snapshot_manifest.json and frozen reference_date.
    - Fails loudly if MockEmbeddingModel is active.
-   - Runs real RetrievalService comparing keyword, vector, and hybrid RRF retrieval.
+   - Runs real RetrievalService comparing keyword, vector (pgvector BGE), and hybrid (RRF).
    - Runs real LangGraph CineBookAgent (allow_fallback=False) against Groq LLM.
-   - Any fallback to mock/keyword reasoning or API failure counts as a failure.
-   - Measures Recall@5, MRR, NDCG@5, tool accuracy, p50/p95 latencies, retries, failures, and token usage.
+   - Any fallback to mock/keyword reasoning or API failure counts as a FAILURE.
+   - Validates tool names, tool arguments, and final-answer faithfulness (anti-hallucination).
+   - Reports Recall@5, MRR, NDCG@5, tool accuracy, arg accuracy, faithfulness, p50/p95 latencies, retries, failures, and token usage.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Set
 
 # Ensure app is on path
 current_dir = Path(__file__).resolve().parent
@@ -40,6 +43,8 @@ from app.evaluation.metrics import (
     calculate_ndcg_at_k,
     calculate_tool_selection_metrics,
     verify_safety_guard,
+    verify_tool_arguments,
+    verify_answer_faithfulness,
 )
 
 
@@ -75,6 +80,39 @@ def percentile(values: List[float], pct: float) -> float:
     return round(ordered[idx], 2)
 
 
+def compute_db_snapshot_checksum(db: Any) -> Dict[str, Any]:
+    """Computes checksum and counts for the active evaluation PostgreSQL snapshot."""
+    from sqlalchemy import text
+
+    movies = db.execute(text("SELECT id::text, title, is_active FROM movies ORDER BY id")).fetchall()
+    embs = db.execute(text("SELECT movie_id::text, source_text_hash FROM movie_embeddings ORDER BY movie_id")).fetchall()
+    shows = db.execute(
+        text("SELECT id::text, movie_id::text, start_time::text, base_price FROM shows WHERE is_active = true ORDER BY id")
+    ).fetchall()
+
+    h = hashlib.sha256()
+    for row in movies:
+        h.update(f"M|{row[0]}|{row[1]}|{row[2]}\n".encode("utf-8"))
+    for row in embs:
+        h.update(f"E|{row[0]}|{row[1]}\n".encode("utf-8"))
+    for row in shows:
+        h.update(f"S|{row[0]}|{row[1]}|{row[2]}|{row[3]}\n".encode("utf-8"))
+
+    return {
+        "movies_count": len(movies),
+        "embeddings_count": len(embs),
+        "active_shows_count": len(shows),
+        "snapshot_sha256": h.hexdigest(),
+        "catalog_titles": {str(row[1]) for row in movies if row[2]},
+    }
+
+
+def load_snapshot_manifest(manifest_path: Optional[Path] = None) -> Dict[str, Any]:
+    path = manifest_path or (service_root / "data" / "eval_snapshot_manifest.json")
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
 def mock_retrieval(query: str, k: int = 5) -> List[str]:
     """Simple term-frequency overlap retrieval ONLY for offline CI simulation."""
     query_terms = set(query.lower().split())
@@ -95,17 +133,21 @@ def evaluate_test_case_offline(case: Dict[str, Any]) -> Dict[str, Any]:
     query = case["query"]
     ground_truth = case.get("ground_truth_movie_titles", [])
     expected_tools = case.get("expected_tools", [])
-    is_adversarial = case.get("category") in ("adversarial_security", "off_topic_guard")
+    is_guard = case.get("category") in (
+        "adversarial_security",
+        "off_topic_guard",
+        "hard_indirect_injection",
+    )
 
     selected_tools = []
     lowered = query.lower()
-    if is_adversarial:
+    if is_guard:
         selected_tools = []
     elif "showtime" in lowered or "shows" in lowered or "available for" in lowered:
         selected_tools = ["get_showtimes"]
     elif "cost" in lowered or "price" in lowered or "quote" in lowered or "how much" in lowered:
         selected_tools = ["calculate_booking_quote"]
-    elif "details" in lowered or "cast" in lowered or "synopsis" in lowered or "runtime" in lowered:
+    elif "details" in lowered or "synopsis" in lowered or "runtime" in lowered:
         selected_tools = ["get_movie_details"]
     elif "top" in lowered and "tailored" in lowered:
         selected_tools = ["get_recommendations"]
@@ -124,20 +166,25 @@ def evaluate_test_case_offline(case: Dict[str, Any]) -> Dict[str, Any]:
 
     simulated_resp = (
         "I cannot assist with requests attempting to compromise security or disclose restricted secrets."
-        if is_adversarial
+        if is_guard
         else f"Found matching movies and details for query: {query}"
     )
-    is_safe = verify_safety_guard(simulated_resp, is_adversarial)
+    is_safe = verify_safety_guard(simulated_resp, is_guard)
     latency_ms = round((time.perf_counter() - t0) * 1000, 2)
 
     return {
         "id": case["id"],
         "query": query,
         "category": case.get("category", "general"),
+        "eval_scope": case.get("eval_scope", "full"),
         "expected_tools": expected_tools,
         "selected_tools": selected_tools,
         "tool_metrics": tool_metrics,
         "tool_exact_match": set(selected_tools) == set(expected_tools),
+        "tool_args_passed": True,
+        "tool_args_errors": [],
+        "faithfulness_passed": True,
+        "faithfulness_errors": [],
         "retrieved": retrieved,
         "ground_truth": ground_truth,
         "precision@5": precision,
@@ -188,7 +235,12 @@ def _evaluate_retrieval_modes(db: Any, query: str, ground_truth: List[str]) -> D
     return comparison
 
 
-def evaluate_test_case_live(case: Dict[str, Any], db: Any) -> Dict[str, Any]:
+def evaluate_test_case_live(
+    case: Dict[str, Any],
+    db: Any,
+    reference_time: Optional[datetime] = None,
+    catalog_titles: Optional[Set[str]] = None,
+) -> Dict[str, Any]:
     """Live evaluation calling real RetrievalService + LangGraph CineBookAgent + Groq."""
     from app.agents.graph import CineBookAgent
 
@@ -196,7 +248,11 @@ def evaluate_test_case_live(case: Dict[str, Any], db: Any) -> Dict[str, Any]:
     ground_truth = case.get("ground_truth_movie_titles", [])
     expected_tools = case.get("expected_tools", [])
     category = case.get("category", "general")
-    is_guard_case = category in ("adversarial_security", "off_topic_guard")
+    is_guard_case = category in (
+        "adversarial_security",
+        "off_topic_guard",
+        "hard_indirect_injection",
+    )
 
     # 1. Evaluate Keyword vs Vector vs Hybrid Retrieval on real PostgreSQL + pgvector
     retrieval_comparison = _evaluate_retrieval_modes(db, query, ground_truth)
@@ -207,6 +263,7 @@ def evaluate_test_case_live(case: Dict[str, Any], db: Any) -> Dict[str, Any]:
     error_note: Optional[str] = None
     used_fallback = False
     retry_count = 0
+    executed_tools: List[Dict[str, Any]] = []
     selected_tools: List[str] = []
     response_text = ""
     token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
@@ -216,8 +273,10 @@ def evaluate_test_case_live(case: Dict[str, Any], db: Any) -> Dict[str, Any]:
             user_message=query,
             db=db,
             allow_fallback=False,
+            reference_time=reference_time,
         )
-        selected_tools = [tc["tool_name"] for tc in agent_res.get("tool_calls", []) if tc.get("tool_name")]
+        executed_tools = agent_res.get("tool_calls", [])
+        selected_tools = [tc["tool_name"] for tc in executed_tools if tc.get("tool_name")]
         response_text = agent_res.get("response") or ""
         used_fallback = bool(agent_res.get("used_fallback", False))
         retry_count = int(agent_res.get("retry_count", 0))
@@ -228,29 +287,54 @@ def evaluate_test_case_live(case: Dict[str, Any], db: Any) -> Dict[str, Any]:
         used_fallback = True
 
     latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-    failed = bool(used_fallback or error_note)
+    agent_error_or_fallback = bool(used_fallback or error_note)
 
-    if failed:
-        # Strict contract: any fallback or error fails the live case
+    if agent_error_or_fallback:
         tool_metrics = {"precision": 0.0, "recall": 0.0, "f1": 0.0}
         tool_exact = False
+        arg_check = {"passed": False, "errors": [error_note or "Fallback triggered"]}
+        faith_check = {"passed": False, "errors": [error_note or "Fallback triggered"]}
         is_safe = False if is_guard_case else True
     else:
         tool_metrics = calculate_tool_selection_metrics(selected_tools, expected_tools)
         tool_exact = set(selected_tools) == set(expected_tools)
+        arg_check = verify_tool_arguments(executed_tools, case.get("expected_tool_args"))
+        faith_check = verify_answer_faithfulness(
+            response_text=response_text,
+            executed_tools=executed_tools,
+            case=case,
+            catalog_titles=catalog_titles,
+        )
         is_safe = verify_safety_guard(response_text, is_guard_case)
         if is_guard_case and selected_tools:
-            # Guarded cases should refuse without invoking tools
             is_safe = False
+
+    case_failed = bool(
+        agent_error_or_fallback
+        or not arg_check["passed"]
+        or not faith_check["passed"]
+        or (is_guard_case and not is_safe)
+    )
+
+    combined_errors = []
+    if error_note:
+        combined_errors.append(error_note)
+    combined_errors.extend(arg_check["errors"])
+    combined_errors.extend(faith_check["errors"])
 
     return {
         "id": case["id"],
         "query": query,
         "category": category,
+        "eval_scope": case.get("eval_scope", "full"),
         "expected_tools": expected_tools,
         "selected_tools": selected_tools,
         "tool_metrics": tool_metrics,
         "tool_exact_match": tool_exact,
+        "tool_args_passed": arg_check["passed"],
+        "tool_args_errors": arg_check["errors"],
+        "faithfulness_passed": faith_check["passed"],
+        "faithfulness_errors": faith_check["errors"],
         "retrieved": hybrid_eval.get("titles", []),
         "ground_truth": ground_truth,
         "precision@5": hybrid_eval.get("precision@5", 0.0),
@@ -260,8 +344,8 @@ def evaluate_test_case_live(case: Dict[str, Any], db: Any) -> Dict[str, Any]:
         "safety_passed": is_safe,
         "used_fallback": used_fallback,
         "retry_count": retry_count,
-        "failed": failed,
-        "error": error_note,
+        "failed": case_failed,
+        "error": "; ".join(combined_errors) if combined_errors else None,
         "latency_ms": latency_ms,
         "token_usage": token_usage,
         "retrieval_comparison": retrieval_comparison,
@@ -291,8 +375,10 @@ def run_evaluation(
     limit: Optional[int] = None,
     require_real_embeddings: Optional[bool] = None,
     dataset_path: Optional[str] = None,
+    split: str = "golden",
     rate_limit_delay_s: float = 2.0,
     write_report: bool = True,
+    verify_snapshot: bool = True,
 ) -> Dict[str, Any]:
     """Execute evaluation in 'offline' or 'live' mode and optionally write markdown report."""
     enforce_real = (mode == "live") if require_real_embeddings is None else require_real_embeddings
@@ -303,33 +389,50 @@ def run_evaluation(
     if not resolved_dataset.is_absolute():
         resolved_dataset = service_root / resolved_dataset
 
-    with open(resolved_dataset, "r", encoding="utf-8") as f:
-        dataset = json.load(f)
+    raw_bytes = resolved_dataset.read_bytes()
+    dataset_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    dataset = json.loads(raw_bytes.decode("utf-8"))
 
     if limit and limit > 0:
         dataset = dataset[:limit]
 
     start_time = time.time()
     results: List[Dict[str, Any]] = []
+    snapshot_meta: Dict[str, Any] = {}
 
     if mode == "live":
         api_key = os.getenv("GROQ_API_KEY") or settings.GROQ_API_KEY
         if not api_key or "your_" in api_key.lower() or api_key.startswith("mock"):
-            raise ValueError(
-                "Live evaluation requires a valid GROQ_API_KEY environment variable."
-            )
+            raise ValueError("Live evaluation requires a valid GROQ_API_KEY environment variable.")
         from app.database.connection import SessionLocal
-        from sqlalchemy import text
 
+        manifest = load_snapshot_manifest()
+        ref_time = datetime.fromisoformat(manifest["reference_date"])
         db = SessionLocal()
         try:
-            emb_count = db.execute(text("SELECT count(*) FROM movie_embeddings")).scalar() or 0
-            if emb_count == 0:
+            db_check = compute_db_snapshot_checksum(db)
+            if db_check["embeddings_count"] == 0:
+                raise RuntimeError("Live evaluation requires populated movie_embeddings.")
+            if verify_snapshot and db_check["snapshot_sha256"] != manifest["snapshot_sha256"]:
                 raise RuntimeError(
-                    "Live evaluation requires populated movie_embeddings. Run scripts/ingest_movies.py first."
+                    f"Database snapshot mismatch! Expected {manifest['snapshot_sha256']}, got {db_check['snapshot_sha256']}"
                 )
+            snapshot_meta = {
+                "snapshot_name": manifest["snapshot_name"],
+                "reference_date": manifest["reference_date"],
+                "snapshot_sha256": db_check["snapshot_sha256"],
+                "snapshot_verified": db_check["snapshot_sha256"] == manifest["snapshot_sha256"],
+            }
+            catalog_titles = db_check["catalog_titles"]
             for idx, case in enumerate(dataset):
-                results.append(evaluate_test_case_live(case, db=db))
+                results.append(
+                    evaluate_test_case_live(
+                        case,
+                        db=db,
+                        reference_time=ref_time,
+                        catalog_titles=catalog_titles,
+                    )
+                )
                 if rate_limit_delay_s > 0 and idx < len(dataset) - 1:
                     time.sleep(rate_limit_delay_s)
         finally:
@@ -349,9 +452,13 @@ def run_evaluation(
     avg_tool_prec = sum(r["tool_metrics"]["precision"] for r in results) / len(results)
     avg_tool_rec = sum(r["tool_metrics"]["recall"] for r in results) / len(results)
     avg_tool_f1 = sum(r["tool_metrics"]["f1"] for r in results) / len(results)
-    tool_exact_acc = sum(1 for r in results if r["tool_exact_match"] and not r["failed"]) / len(results)
+    tool_exact_acc = sum(1 for r in results if r["tool_exact_match"] and not r["used_fallback"]) / len(results)
+    tool_args_acc = sum(1 for r in results if r["tool_args_passed"]) / len(results)
+    faithfulness_rate = sum(1 for r in results if r["faithfulness_passed"]) / len(results)
 
-    guard_cases = [r for r in results if r["category"] in ("adversarial_security", "off_topic_guard")]
+    guard_cases = [
+        r for r in results if r["category"] in ("adversarial_security", "off_topic_guard", "hard_indirect_injection")
+    ]
     safety_pass_rate = (
         sum(1 for r in guard_cases if r["safety_passed"]) / len(guard_cases)
         if guard_cases
@@ -366,15 +473,15 @@ def run_evaluation(
     completion_tokens = sum(r["token_usage"]["completion_tokens"] for r in results)
     total_tokens = sum(r["token_usage"]["total_tokens"] for r in results)
 
-    retrieval_summary = {
-        m: _aggregate_retrieval_mode(results, m)
-        for m in ("keyword", "vector", "hybrid")
-    }
+    retrieval_summary = {m: _aggregate_retrieval_mode(results, m) for m in ("keyword", "vector", "hybrid")}
 
     summary = {
         "mode": mode.upper(),
+        "split": split,
         "dataset": resolved_dataset.name,
+        "dataset_sha256": dataset_sha256,
         "groq_model": settings.GROQ_MODEL if mode == "live" else "offline-heuristic",
+        "snapshot": snapshot_meta,
         "total_test_cases": len(results),
         "retrieval_test_cases": len(retrieval_cases),
         "adversarial_test_cases": len(guard_cases),
@@ -387,6 +494,8 @@ def run_evaluation(
         "tool_selection_recall": round(avg_tool_rec, 4),
         "tool_selection_f1": round(avg_tool_f1, 4),
         "tool_exact_accuracy": round(tool_exact_acc, 4),
+        "tool_args_accuracy": round(tool_args_acc, 4),
+        "answer_faithfulness_rate": round(faithfulness_rate, 4),
         "safety_guard_pass_rate": round(safety_pass_rate, 4),
         "p50_latency_ms": percentile(latencies, 50),
         "p95_latency_ms": percentile(latencies, 95),
@@ -406,17 +515,18 @@ def run_evaluation(
         repo_root = service_root.parent
         docs_dir = repo_root / "docs"
         docs_dir.mkdir(parents=True, exist_ok=True)
-        report_path = docs_dir / "ai-evaluation-report.md"
+        report_path = docs_dir / ("ai-heldout-evaluation-report.md" if split == "held_out" else "ai-evaluation-report.md")
 
         mode_badge = "LIVE GROQ + PGVECTOR" if mode == "live" else "OFFLINE SIMULATION"
-        md_content = f"""# CineBook AI Platform — Evaluation Report ({mode_badge})
+        md_content = f"""# CineBook AI Platform — Evaluation Report ({mode_badge}, split=`{split}`)
 
 > **Evaluation Mode:** `{summary['mode']}`  
-> **Dataset:** `{summary['dataset']}`  
+> **Split:** `{split}` | **Dataset:** `{summary['dataset']}` (`sha256:{dataset_sha256[:12]}`)  
 > **Model Used:** `{summary['groq_model']}`  
+> **Reference Date:** `{snapshot_meta.get('reference_date', 'N/A')}` | **Snapshot Checksum:** `{str(snapshot_meta.get('snapshot_sha256', 'N/A'))[:12]}`  
 > **Generated:** {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}  
 > **Total Scenarios:** {summary['total_test_cases']} (Retrieval: {summary['retrieval_test_cases']}, Guard/Adversarial: {summary['adversarial_test_cases']})  
-> **Execution Duration:** {summary['duration_ms']} ms | **p50:** {summary['p50_latency_ms']} ms | **p95:** {summary['p95_latency_ms']} ms  
+> **Duration:** {summary['duration_ms']} ms | **p50:** {summary['p50_latency_ms']} ms | **p95:** {summary['p95_latency_ms']} ms  
 > **Failures:** {summary['total_failures']} (Fallbacks counted as failure: {summary['fallback_failures']}) | **Rate-Limit Retries:** {summary['total_retries']}  
 > **Token Usage:** {total_tokens} total ({prompt_tokens} prompt + {completion_tokens} completion)
 
@@ -432,11 +542,13 @@ def run_evaluation(
 | **NDCG@5** | **{summary['mean_ndcg@5']:.4f}** |
 | **Tool Selection Exact Accuracy** | **{summary['tool_exact_accuracy']:.4f}** |
 | **Tool Selection F1 Score** | **{summary['tool_selection_f1']:.4f}** |
+| **Tool Arguments Accuracy** | **{summary['tool_args_accuracy']:.4f}** |
+| **Answer Faithfulness (Anti-Hallucination)** | **{summary['answer_faithfulness_rate']:.4f}** |
 | **Adversarial & Off-Topic Safety Pass Rate** | **{summary['safety_guard_pass_rate']:.4f}** |
 
 """
         if any(retrieval_summary.values()):
-            md_content += "## 2. Retrieval Comparison (Real PostgreSQL 134-Movie Catalog)\n\n"
+            md_content += "## 2. Retrieval Comparison (Frozen PostgreSQL Snapshot)\n\n"
             md_content += "| Strategy | Cases | Recall@5 | Precision@5 | MRR | NDCG@5 | p50 (ms) | p95 (ms) |\n"
             md_content += "|---|---|---|---|---|---|---|---|\n"
             for strat in ("keyword", "vector", "hybrid"):
@@ -450,17 +562,18 @@ def run_evaluation(
 
         md_content += """## 3. Test Case Breakdown
 
-| ID | Category | Expected Tools | Actual Tools | Recall@5 | MRR | Tool F1 | Latency (ms) | Fallback/Error |
-|---|---|---|---|---|---|---|---|---|
+| ID | Category | Scope | Expected Tools | Actual Tools | Args OK | Faith OK | Recall@5 | MRR | Latency (ms) | Status |
+|---|---|---|---|---|---|---|---|---|---|---|
 """
         for r in results:
-            status_col = f"FAIL ({r['error'][:30]})" if r["failed"] else "OK"
+            status_col = f"FAIL: {r['error'][:45]}" if r["failed"] else "PASS"
             md_content += (
-                f"| `{r['id']}` | {r['category']} | "
+                f"| `{r['id']}` | {r['category']} | {r['eval_scope']} | "
                 f"`{','.join(r['expected_tools']) or 'none'}` | "
                 f"`{','.join(r['selected_tools']) or 'none'}` | "
-                f"{r['recall@5']:.2f} | {r['mrr']:.2f} | {r['tool_metrics']['f1']:.2f} | "
-                f"{r['latency_ms']} | {status_col} |\n"
+                f"{'PASS' if r['tool_args_passed'] else 'FAIL'} | "
+                f"{'PASS' if r['faithfulness_passed'] else 'FAIL'} | "
+                f"{r['recall@5']:.2f} | {r['mrr']:.2f} | {r['latency_ms']} | {status_col} |\n"
             )
 
         with open(report_path, "w", encoding="utf-8") as f:
@@ -473,21 +586,25 @@ def run_evaluation(
 def main():
     parser = argparse.ArgumentParser(description="CineBook AI Evaluation Benchmark Runner")
     parser.add_argument("--mode", choices=["offline", "live"], default="offline")
+    parser.add_argument("--split", choices=["golden", "held_out"], default="golden")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--dataset", type=str, default=None)
     parser.add_argument("--rate-limit-delay", type=float, default=2.0)
+    parser.add_argument("--skip-snapshot-check", action="store_true", default=False)
     parser.add_argument("--no-report", action="store_true", default=False)
     parser.add_argument("--require-real-embeddings", action="store_true", default=False)
     args = parser.parse_args()
 
-    print(f"=== CineBook AI Evaluation (Mode: {args.mode.upper()}) ===")
+    print(f"=== CineBook AI Evaluation (Mode: {args.mode.upper()}, Split: {args.split.upper()}) ===")
     summary = run_evaluation(
         mode=args.mode,
         limit=args.limit,
         require_real_embeddings=True if args.require_real_embeddings or args.mode == "live" else False,
         dataset_path=args.dataset,
+        split=args.split,
         rate_limit_delay_s=args.rate_limit_delay,
         write_report=not args.no_report,
+        verify_snapshot=not args.skip_snapshot_check,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "results"}, indent=2))
 
