@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.logging import logger
-from app.database.models import Movie, AgentToolCall, UserPreference
+from app.database.models import Movie, Theater, Screen, Show, AgentToolCall, UserPreference
 from app.services.retrieval_service import RetrievalService
 from app.services.recommendation_service import RecommendationService
 
@@ -30,6 +30,18 @@ class ShowtimesArgs(BaseModel):
 class BookingQuoteArgs(BaseModel):
     num_tickets: int = Field(default=2, ge=1, le=10, description="Number of tickets")
     ticket_tier: str = Field(default="REGULAR", description="REGULAR, PREMIUM, or RECLINER")
+    movie_title: Optional[str] = Field(None, description="Optional movie title to look up show base price")
+    city: Optional[str] = Field(None, description="Optional city to match active show base price")
+
+
+TIER_MULTIPLIERS = {
+    "REGULAR": 1.0,
+    "PREMIUM": 1.5,
+    "RECLINER": 2.0,
+}
+DEFAULT_SHOW_BASE_PRICE_PAISE = 25000  # Matches DataInitializer/ShowService default ₹250
+CONVENIENCE_FEE_RATE = 0.025
+GST_RATE = 0.18
 
 # --- Tool Execution Registry ---
 class AgentTools:
@@ -160,33 +172,109 @@ class AgentTools:
 
             elif tool_name == "get_showtimes":
                 args = ShowtimesArgs(**raw_args)
-                result_data = {
-                    "city": args.city,
-                    "movie": args.movie_title or "Featured Blockbusters",
-                    "available_slots": [
-                        {"theater": "PVR Inox Megaplex", "screen": "IMAX Laser", "time": "14:30", "price_inr": 450},
-                        {"theater": "Cinepolis Grand Mall", "screen": "Screen 3", "time": "18:00", "price_inr": 320},
-                        {"theater": "PVR Directors Cut", "screen": "Gold Class", "time": "21:15", "price_inr": 650}
-                    ]
-                }
+                if db is None:
+                    result_data = {
+                        "city": args.city,
+                        "movie": args.movie_title,
+                        "available_slots": [],
+                        "error": "Database session unavailable for live showtime lookup.",
+                    }
+                else:
+                    now = datetime.now()
+                    base_query = (
+                        db.query(Show, Movie, Screen, Theater)
+                        .join(Movie, Show.movie_id == Movie.id)
+                        .join(Screen, Show.screen_id == Screen.id)
+                        .join(Theater, Screen.theater_id == Theater.id)
+                        .filter(Show.is_active.is_(True), Movie.is_active.is_(True))
+                    )
+                    if args.city and args.city.strip():
+                        base_query = base_query.filter(Theater.city.ilike(f"%{args.city.strip()}%"))
+                    if args.movie_title and args.movie_title.strip():
+                        base_query = base_query.filter(Movie.title.ilike(f"%{args.movie_title.strip()}%"))
+
+                    upcoming_rows = (
+                        base_query.filter(Show.start_time >= now)
+                        .order_by(Show.start_time.asc())
+                        .limit(8)
+                        .all()
+                    )
+                    rows = upcoming_rows or (
+                        base_query.order_by(Show.start_time.desc()).limit(8).all()
+                    )
+                    available_slots = []
+                    for show, movie, screen, theater in rows:
+                        base_paise = int(show.base_price)
+                        available_slots.append({
+                            "show_id": str(show.id),
+                            "movie": movie.title,
+                            "city": theater.city,
+                            "theater": theater.name,
+                            "address": theater.address,
+                            "screen": screen.name,
+                            "start_time": show.start_time.isoformat(),
+                            "base_price_paise": base_paise,
+                            "regular_inr": round(base_paise / 100.0, 2),
+                            "premium_inr": round(round(base_paise * TIER_MULTIPLIERS["PREMIUM"]) / 100.0, 2),
+                            "recliner_inr": round(round(base_paise * TIER_MULTIPLIERS["RECLINER"]) / 100.0, 2),
+                        })
+                    result_data = {
+                        "city": args.city,
+                        "movie": args.movie_title or (available_slots[0]["movie"] if available_slots else None),
+                        "available_slots": available_slots,
+                        "total_shows_found": len(available_slots),
+                    }
 
             elif tool_name == "calculate_booking_quote":
                 args = BookingQuoteArgs(**raw_args)
-                base_prices = {"REGULAR": 250, "PREMIUM": 400, "RECLINER": 600}
-                unit_price = base_prices.get(args.ticket_tier.upper(), 250)
-                subtotal = unit_price * args.num_tickets
-                convenience_fee = 30 * args.num_tickets
-                gst = round((subtotal + convenience_fee) * 0.18)
-                total = subtotal + convenience_fee + gst
+                tier = args.ticket_tier.strip().upper()
+                if tier not in TIER_MULTIPLIERS:
+                    raise ValueError(f"Unsupported ticket_tier '{args.ticket_tier}'. Choose REGULAR, PREMIUM, or RECLINER.")
+
+                base_paise = DEFAULT_SHOW_BASE_PRICE_PAISE
+                price_source = "default_show_base_price"
+                if db is not None:
+                    price_query = (
+                        db.query(Show.base_price)
+                        .join(Movie, Show.movie_id == Movie.id)
+                        .join(Screen, Show.screen_id == Screen.id)
+                        .join(Theater, Screen.theater_id == Theater.id)
+                        .filter(Show.is_active.is_(True), Movie.is_active.is_(True))
+                    )
+                    if args.movie_title and args.movie_title.strip():
+                        price_query = price_query.filter(Movie.title.ilike(f"%{args.movie_title.strip()}%"))
+                    if args.city and args.city.strip():
+                        price_query = price_query.filter(Theater.city.ilike(f"%{args.city.strip()}%"))
+                    found_base = price_query.order_by(Show.start_time.asc()).scalar()
+                    if found_base:
+                        base_paise = int(found_base)
+                        price_source = "database_show"
+
+                # Exact integer paise arithmetic matching backend PricingUtil.java
+                unit_price_paise = round(base_paise * TIER_MULTIPLIERS[tier])
+                subtotal_paise = unit_price_paise * args.num_tickets
+                convenience_fee_paise = round(subtotal_paise * CONVENIENCE_FEE_RATE)
+                gst_paise = round(subtotal_paise * GST_RATE)
+                total_paise = subtotal_paise + convenience_fee_paise + gst_paise
+
                 result_data = {
-                    "tier": args.ticket_tier.upper(),
+                    "tier": tier,
+                    "multiplier": TIER_MULTIPLIERS[tier],
                     "num_tickets": args.num_tickets,
-                    "unit_price_inr": unit_price,
-                    "subtotal_inr": subtotal,
-                    "convenience_fee_inr": convenience_fee,
-                    "gst_18_percent_inr": gst,
-                    "total_amount_inr": total,
-                    "note": "Quote valid for 10 minutes. Select seats on seatmap to proceed."
+                    "base_price_paise": base_paise,
+                    "price_source": price_source,
+                    "unit_price_paise": unit_price_paise,
+                    "subtotal_paise": subtotal_paise,
+                    "convenience_fee_paise": convenience_fee_paise,
+                    "gst_18_percent_paise": gst_paise,
+                    "total_paise": total_paise,
+                    "unit_price_inr": round(unit_price_paise / 100.0, 2),
+                    "subtotal_inr": round(subtotal_paise / 100.0, 2),
+                    "convenience_fee_inr": round(convenience_fee_paise / 100.0, 2),
+                    "gst_18_percent_inr": round(gst_paise / 100.0, 2),
+                    "total_amount_inr": round(total_paise / 100.0, 2),
+                    "pricing_rule": "PricingUtil parity: 1.0x/1.5x/2.0x + 2.5% fee + 18% GST on subtotal",
+                    "note": "Quote valid for 10 minutes. Select seats on seatmap to proceed.",
                 }
             else:
                 status = "REJECTED"

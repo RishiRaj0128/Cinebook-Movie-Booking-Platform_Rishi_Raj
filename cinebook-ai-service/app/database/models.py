@@ -43,6 +43,40 @@ class Movie(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
+
+class Theater(Base):
+    """Read-only mapping to core 'theaters' table created in V1."""
+    __tablename__ = "theaters"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name = Column(String(255), nullable=False)
+    city = Column(String(100), nullable=False)
+    address = Column(String(500), nullable=False)
+
+
+class Screen(Base):
+    """Read-only mapping to core 'screens' table created in V1."""
+    __tablename__ = "screens"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    theater_id = Column(UUID(as_uuid=True), ForeignKey("theaters.id", ondelete="CASCADE"), nullable=False)
+    name = Column(String(255), nullable=False)
+    total_rows = Column(Integer, nullable=False)
+    total_columns = Column(Integer, nullable=False)
+
+
+class Show(Base):
+    """Read-only mapping to core 'shows' table created in V1."""
+    __tablename__ = "shows"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    movie_id = Column(UUID(as_uuid=True), ForeignKey("movies.id", ondelete="CASCADE"), nullable=False)
+    screen_id = Column(UUID(as_uuid=True), ForeignKey("screens.id", ondelete="CASCADE"), nullable=False)
+    start_time = Column(DateTime, nullable=False)
+    end_time = Column(DateTime, nullable=False)
+    base_price = Column(Integer, nullable=False)  # Stored in paise (1 INR = 100 paise)
+    is_active = Column(Boolean, nullable=False, default=True)
+
 class MovieEmbedding(Base):
     """
     384-dimensional vector embeddings for semantic retrieval.

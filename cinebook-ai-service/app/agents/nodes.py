@@ -1,5 +1,5 @@
 import json
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from langchain_core.runnables import RunnableConfig
 from app.agents.state import AgentState
 from app.agents.guardrails import check_domain_guardrail

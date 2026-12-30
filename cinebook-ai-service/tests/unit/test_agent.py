@@ -1,42 +1,184 @@
 import json
 import uuid
-from app.agents.tools import AgentTools, BookingQuoteArgs
-from app.agents.graph import CineBookAgent
+from datetime import datetime, timedelta
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from langgraph.graph.state import CompiledStateGraph
+
+from app.agents.tools import AgentTools
+from app.agents.graph import CineBookAgent, MAX_ITERATIONS
+from app.database.models import Movie, Theater, Screen, Show
 from app.database.connection import SessionLocal
+from app.services.llm_service import LLMService
+
 
 def test_booking_quote_calculates_correct_pricing_and_gst():
+    # REGULAR: 1.0x * 25000 = 25000 paise/seat; 2 seats = 50000; 2.5% fee = 1250; 18% GST = 9000; total = 60250
     res = AgentTools.execute_tool(
         tool_name="calculate_booking_quote",
         arguments_json=json.dumps({"num_tickets": 2, "ticket_tier": "REGULAR"}),
-        db=None
+        db=None,
     )
     assert res["status"] == "SUCCESS"
     output = res["output"]
-    assert output["unit_price_inr"] == 250
-    assert output["subtotal_inr"] == 500
-    assert output["convenience_fee_inr"] == 60
-    assert output["gst_18_percent_inr"] == 101
-    assert output["total_amount_inr"] == 661
+    assert output["unit_price_paise"] == 25000
+    assert output["subtotal_paise"] == 50000
+    assert output["convenience_fee_paise"] == 1250
+    assert output["gst_18_percent_paise"] == 9000
+    assert output["total_paise"] == 60250
+    assert output["unit_price_inr"] == 250.0
+    assert output["subtotal_inr"] == 500.0
+    assert output["convenience_fee_inr"] == 12.5
+    assert output["gst_18_percent_inr"] == 90.0
+    assert output["total_amount_inr"] == 602.5
 
-def test_get_showtimes_returns_available_screen_slots():
-    res = AgentTools.execute_tool(
-        tool_name="get_showtimes",
-        arguments_json=json.dumps({"movie_title": "Interstellar", "city": "Mumbai"}),
-        db=None
+    # PREMIUM: 1.5x * 25000 = 37500 paise/seat
+    prem = AgentTools.execute_tool(
+        tool_name="calculate_booking_quote",
+        arguments_json=json.dumps({"num_tickets": 1, "ticket_tier": "PREMIUM"}),
+        db=None,
     )
-    assert res["status"] == "SUCCESS"
-    output = res["output"]
-    assert output["city"] == "Mumbai"
-    assert len(output["available_slots"]) >= 1
+    assert prem["status"] == "SUCCESS"
+    assert prem["output"]["unit_price_inr"] == 375.0
+    assert prem["output"]["multiplier"] == 1.5
+
+    # RECLINER: 2.0x * 25000 = 50000 paise/seat
+    recl = AgentTools.execute_tool(
+        tool_name="calculate_booking_quote",
+        arguments_json=json.dumps({"num_tickets": 1, "ticket_tier": "RECLINER"}),
+        db=None,
+    )
+    assert recl["status"] == "SUCCESS"
+    assert recl["output"]["unit_price_inr"] == 500.0
+    assert recl["output"]["multiplier"] == 2.0
+
+
+def test_get_showtimes_queries_real_shows_and_theaters_sql():
+    engine = create_engine("sqlite:///:memory:")
+    for tbl in (Movie.__table__, Theater.__table__, Screen.__table__, Show.__table__):
+        tbl.create(engine)
+    Session = sessionmaker(bind=engine)
+
+    with Session() as sqlite_db:
+        movie = Movie(
+            id=uuid.uuid4(),
+            title="Dune",
+            description="Desert epic",
+            duration_minutes=155,
+            genre="Science Fiction",
+            language="English",
+            rating=7.8,
+            release_date=datetime(2021, 9, 15),
+            is_active=True,
+        )
+        theater = Theater(
+            id=uuid.uuid4(),
+            name="PVR IMAX Director's Cut",
+            city="Mumbai",
+            address="Central Mall, Mumbai",
+        )
+        screen = Screen(
+            id=uuid.uuid4(),
+            theater_id=theater.id,
+            name="IMAX Screen 1",
+            total_rows=5,
+            total_columns=8,
+        )
+        start = datetime.now() + timedelta(hours=3)
+        show = Show(
+            id=uuid.uuid4(),
+            movie_id=movie.id,
+            screen_id=screen.id,
+            start_time=start,
+            end_time=start + timedelta(minutes=185),
+            base_price=25000,
+            is_active=True,
+        )
+        sqlite_db.add_all([movie, theater, screen, show])
+        sqlite_db.commit()
+
+        res = AgentTools.execute_tool(
+            tool_name="get_showtimes",
+            arguments_json=json.dumps({"movie_title": "Dune", "city": "Mumbai"}),
+            db=sqlite_db,
+        )
+        assert res["status"] == "SUCCESS"
+        output = res["output"]
+        assert output["city"] == "Mumbai"
+        assert output["total_shows_found"] == 1
+        slot = output["available_slots"][0]
+        assert slot["theater"] == "PVR IMAX Director's Cut"
+        assert slot["screen"] == "IMAX Screen 1"
+        assert slot["regular_inr"] == 250.0
+        assert slot["premium_inr"] == 375.0
+        assert slot["recliner_inr"] == 500.0
+
+        # Non-existent city returns empty slots instead of fabricated theaters
+        empty_res = AgentTools.execute_tool(
+            tool_name="get_showtimes",
+            arguments_json=json.dumps({"movie_title": "Dune", "city": "Atlantis"}),
+            db=sqlite_db,
+        )
+        assert empty_res["output"]["available_slots"] == []
+        assert empty_res["output"]["total_shows_found"] == 0
+
 
 def test_unapproved_tool_is_rejected():
     res = AgentTools.execute_tool(
         tool_name="execute_arbitrary_sql",
         arguments_json="{}",
-        db=None
+        db=None,
     )
     assert res["status"] == "REJECTED"
     assert "not in the approved allowlist" in res["output"]["error"]
+
+
+def test_cinebook_agent_uses_compiled_langgraph_and_caps_iterations(monkeypatch):
+    compiled = CineBookAgent.get_compiled_graph()
+    assert isinstance(compiled, CompiledStateGraph)
+
+    calls = {"count": 0}
+
+    def runaway_llm(messages, tools=None, temperature=0.3, allow_fallback=True, max_rate_limit_retries=3):
+        calls["count"] += 1
+        if tools is not None:
+            return {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"tc-{calls['count']}",
+                        "name": "calculate_booking_quote",
+                        "arguments": json.dumps({"num_tickets": 2, "ticket_tier": "REGULAR"}),
+                    }
+                ],
+                "finish_reason": "tool_calls",
+                "used_fallback": False,
+                "retry_count": 0,
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                "error": None,
+            }
+        return {
+            "content": "Synthesized answer after reaching iteration cap.",
+            "tool_calls": [],
+            "finish_reason": "stop",
+            "used_fallback": False,
+            "retry_count": 0,
+            "usage": {"prompt_tokens": 10, "completion_tokens": 8, "total_tokens": 18},
+            "error": None,
+        }
+
+    monkeypatch.setattr(LLMService, "call_llm", staticmethod(runaway_llm))
+
+    result = CineBookAgent.run(
+        user_message="Calculate ticket price for 2 seats",
+        db=None,
+        user_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+    )
+    assert len(result["tool_calls"]) == MAX_ITERATIONS - 1
+    assert "Synthesized" in result["response"]
+    assert result["token_usage"]["total_tokens"] > 0
+
 
 def test_cinebook_agent_runs_discovery_workflow():
     db = SessionLocal()
@@ -45,7 +187,7 @@ def test_cinebook_agent_runs_discovery_workflow():
             user_message="Recommend a great sci-fi thriller for tonight",
             db=db,
             user_id=uuid.uuid4(),
-            session_id=uuid.uuid4()
+            session_id=uuid.uuid4(),
         )
         assert "response" in result
         assert isinstance(result["response"], str)
@@ -74,3 +216,14 @@ def test_cinebook_agent_rejects_off_topic_queries():
             assert "CineBook" in result["response"]
     finally:
         db.close()
+
+
+def test_live_agent_flags_missing_key_when_fallback_disabled(monkeypatch):
+    monkeypatch.setattr("app.services.llm_service.settings.GROQ_API_KEY", "")
+    res = CineBookAgent.run(
+        user_message="Find sci-fi movies",
+        db=None,
+        allow_fallback=False,
+    )
+    assert res["used_fallback"] is True
+    assert res["error"] is not None
