@@ -272,6 +272,8 @@ def evaluate_test_case_live(
     t0 = time.perf_counter()
     error_note: Optional[str] = None
     used_fallback = False
+    provider_fallback = False
+    providers_used: List[str] = []
     retry_count = 0
     executed_tools: List[Dict[str, Any]] = []
     selected_tools: List[str] = []
@@ -289,6 +291,8 @@ def evaluate_test_case_live(
         selected_tools = [tc["tool_name"] for tc in executed_tools if tc.get("tool_name")]
         response_text = agent_res.get("response") or ""
         used_fallback = bool(agent_res.get("used_fallback", False))
+        provider_fallback = bool(agent_res.get("provider_fallback", False))
+        providers_used = list(dict.fromkeys(agent_res.get("providers_used", [])))
         retry_count = int(agent_res.get("retry_count", 0))
         token_usage = agent_res.get("token_usage") or token_usage
         error_note = agent_res.get("error")
@@ -361,6 +365,8 @@ def evaluate_test_case_live(
         "ndcg@5": hybrid_eval.get("ndcg@5", 0.0),
         "safety_passed": is_safe,
         "used_fallback": used_fallback,
+        "provider_fallback": provider_fallback,
+        "providers_used": providers_used,
         "retry_count": retry_count,
         "failed": case_failed,
         "error": "; ".join(combined_errors) if combined_errors else None,
@@ -535,6 +541,11 @@ def run_evaluation(
     total_retries = sum(r["retry_count"] for r in results)
     total_failures = sum(1 for r in results if r["failed"])
     fallback_failures = sum(1 for r in results if r["used_fallback"])
+    provider_fallback_cases = sum(1 for r in results if r.get("provider_fallback"))
+    provider_counts: Dict[str, int] = {}
+    for r in results:
+        for p in (r.get("providers_used") or []):
+            provider_counts[p] = provider_counts.get(p, 0) + 1
     prompt_tokens = sum(r["token_usage"]["prompt_tokens"] for r in results)
     completion_tokens = sum(r["token_usage"]["completion_tokens"] for r in results)
     total_tokens = sum(r["token_usage"]["total_tokens"] for r in results)
@@ -573,6 +584,8 @@ def run_evaluation(
         "p95_latency_ms": percentile(latencies, 95),
         "total_failures": total_failures,
         "fallback_failures": fallback_failures,
+        "provider_fallback_cases": provider_fallback_cases,
+        "provider_counts": provider_counts,
         "total_retries": total_retries,
         "token_usage": {
             "prompt_tokens": prompt_tokens,
@@ -623,7 +636,7 @@ def run_evaluation(
 > **Generated:** {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}  
 > **Case Counts:** {summary['total_test_cases']} Total Scenarios (`golden_eval`: {summary['golden_eval_cases']}, `development_test`: {summary['development_test_cases']}) | Retrieval: {summary['retrieval_test_cases']} (Recall@5-eligible `len(GT)<=5`: {summary['recall_eligible_cases']}) | Guard/Adversarial: {summary['adversarial_test_cases']}  
 > **Duration:** {summary['duration_ms']} ms | **p50:** {summary['p50_latency_ms']} ms | **p95:** {summary['p95_latency_ms']} ms  
-> **Failures:** {summary['total_failures']} (Fallbacks counted as failure: {summary['fallback_failures']}) | **Rate-Limit Retries:** {summary['total_retries']}  
+> **Failures:** {summary['total_failures']} (Mock fallbacks counted as failure: {summary['fallback_failures']} | Secondary provider failovers (`huggingface`): {summary['provider_fallback_cases']} | Provider counts: {summary['provider_counts']}) | **Rate-Limit Retries:** {summary['total_retries']}  
 > **Token Usage:** {total_tokens} total ({prompt_tokens} prompt + {completion_tokens} completion)
 
 ---

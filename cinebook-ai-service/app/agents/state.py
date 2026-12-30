@@ -16,6 +16,8 @@ class AgentState(TypedDict):
     executed_tools: Annotated[List[Dict[str, Any]], operator.add]
     recommended_movies: Annotated[List[Dict[str, Any]], operator.add]
     token_usage: Annotated[List[Dict[str, int]], operator.add]
+    providers_used: Annotated[List[str], operator.add]
+    provider_fallback: bool
     used_fallback: bool
     retry_count: int
     llm_error: Optional[str]

@@ -1,6 +1,7 @@
 import json
 import time
 from typing import List, Dict, Any, Optional
+import httpx
 from app.config import settings
 from app.core.logging import logger
 from app.agents.guardrails import check_domain_guardrail
@@ -22,6 +23,78 @@ def _extract_retry_after_seconds(exc: Exception, attempt: int) -> float:
 
 class LLMService:
     @staticmethod
+    def _has_valid_hf_token() -> bool:
+        tok = (settings.HF_TOKEN or "").strip()
+        return bool(
+            tok
+            and not tok.startswith("mock")
+            and "your_huggingface_token" not in tok.lower()
+            and "your_hf_token" not in tok.lower()
+        )
+
+    @staticmethod
+    def _call_huggingface(
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        temperature: float = 0.3,
+    ) -> Dict[str, Any]:
+        """Calls Hugging Face Inference Providers OpenAI-compatible router as secondary failover."""
+        url = f"{settings.HF_BASE_URL.rstrip('/')}/chat/completions"
+        payload: Dict[str, Any] = {
+            "model": settings.HF_MODEL,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": settings.GROQ_MAX_TOKENS,
+        }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+
+        resp = httpx.post(
+            url,
+            headers={
+                "Authorization": f"Bearer {settings.HF_TOKEN.strip()}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=min(float(settings.HF_TIMEOUT_SECONDS), 20.0),
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        choices = data.get("choices") or []
+        choice = choices[0] if choices else {}
+        message = choice.get("message") or {}
+
+        raw_tcs = message.get("tool_calls") or []
+        tool_calls = []
+        for idx, tc in enumerate(raw_tcs):
+            fn = tc.get("function") or {}
+            args = fn.get("arguments", "{}")
+            tool_calls.append({
+                "id": tc.get("id") or f"hf-tc-{idx}",
+                "name": fn.get("name", ""),
+                "arguments": args if isinstance(args, str) else json.dumps(args),
+            })
+
+        usage_obj = data.get("usage") or {}
+        usage = {
+            "prompt_tokens": int(usage_obj.get("prompt_tokens") or 0),
+            "completion_tokens": int(usage_obj.get("completion_tokens") or 0),
+            "total_tokens": int(usage_obj.get("total_tokens") or 0),
+        }
+        return {
+            "content": message.get("content") or "",
+            "tool_calls": tool_calls,
+            "finish_reason": choice.get("finish_reason") or "stop",
+            "used_fallback": False,
+            "provider": "huggingface",
+            "provider_fallback": True,
+            "retry_count": 0,
+            "usage": usage,
+            "error": None,
+        }
+
+    @staticmethod
     def call_llm(
         messages: List[Dict[str, Any]],
         tools: Optional[List[Dict[str, Any]]] = None,
@@ -30,10 +103,10 @@ class LLMService:
         max_rate_limit_retries: int = 3,
     ) -> Dict[str, Any]:
         """
-        Sends conversational messages and optional tool definitions to Groq LLM.
-        Respects Groq rate limits with bounded retries.
-        When allow_fallback=True, falls back to deterministic reasoning if key is missing/offline.
-        When allow_fallback=False (live evaluation mode), never masks missing keys or API failures.
+        Sends conversational messages and optional tool definitions to Groq LLM,
+        failing over to Hugging Face Inference Router when configured if Groq is
+        unavailable or rate-limited. Falls back to deterministic reasoning only
+        when allow_fallback=True and all LLM providers fail.
         """
         last_user_msg = ""
         for m in reversed(messages):
@@ -48,6 +121,8 @@ class LLMService:
                 "tool_calls": [],
                 "finish_reason": "stop",
                 "used_fallback": False,
+                "provider": "guardrail",
+                "provider_fallback": False,
                 "retry_count": 0,
                 "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
                 "error": None,
@@ -58,83 +133,95 @@ class LLMService:
             and not settings.GROQ_API_KEY.startswith("mock")
             and "YOUR_GROQ_API_KEY" not in settings.GROQ_API_KEY
         )
-        if not has_valid_key:
-            if not allow_fallback:
-                return {
-                    "content": "",
-                    "tool_calls": [],
-                    "finish_reason": "error",
-                    "used_fallback": True,
-                    "retry_count": 0,
-                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
-                    "error": "GROQ_API_KEY is missing or placeholder while allow_fallback=False",
-                }
-            logger.warning("LLMService falling back to local deterministic tool-selection reasoning (no valid Groq key configured).")
-            return LLMService._mock_reasoning(messages)
-
-        from groq import Groq
-
-        client = Groq(
-            api_key=settings.GROQ_API_KEY,
-            timeout=min(float(settings.GROQ_TIMEOUT_SECONDS), 12.0),
-            max_retries=0,
-        )
-
-        kwargs: Dict[str, Any] = {
-            "model": settings.GROQ_MODEL,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": settings.GROQ_MAX_TOKENS,
-            "timeout": min(float(settings.GROQ_TIMEOUT_SECONDS), 12.0),
-        }
-        if tools:
-            kwargs["tools"] = tools
-            kwargs["tool_choice"] = "auto"
-
         retry_count = 0
         last_error: Optional[str] = None
-        for attempt in range(max_rate_limit_retries + 1):
+
+        if has_valid_key:
+            from groq import Groq
+
+            client = Groq(
+                api_key=settings.GROQ_API_KEY,
+                timeout=min(float(settings.GROQ_TIMEOUT_SECONDS), 12.0),
+                max_retries=0,
+            )
+
+            kwargs: Dict[str, Any] = {
+                "model": settings.GROQ_MODEL,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": settings.GROQ_MAX_TOKENS,
+                "timeout": min(float(settings.GROQ_TIMEOUT_SECONDS), 12.0),
+            }
+            if tools:
+                kwargs["tools"] = tools
+                kwargs["tool_choice"] = "auto"
+
+            for attempt in range(max_rate_limit_retries + 1):
+                try:
+                    completion = client.chat.completions.create(**kwargs)
+                    choice = completion.choices[0].message
+
+                    tool_calls = []
+                    if choice.tool_calls:
+                        for tc in choice.tool_calls:
+                            tool_calls.append({
+                                "id": tc.id,
+                                "name": tc.function.name,
+                                "arguments": tc.function.arguments,
+                            })
+
+                    usage_obj = getattr(completion, "usage", None)
+                    usage = {
+                        "prompt_tokens": int(getattr(usage_obj, "prompt_tokens", 0) or 0),
+                        "completion_tokens": int(getattr(usage_obj, "completion_tokens", 0) or 0),
+                        "total_tokens": int(getattr(usage_obj, "total_tokens", 0) or 0),
+                    }
+
+                    return {
+                        "content": choice.content or "",
+                        "tool_calls": tool_calls,
+                        "finish_reason": completion.choices[0].finish_reason,
+                        "used_fallback": False,
+                        "provider": "groq",
+                        "provider_fallback": False,
+                        "retry_count": retry_count,
+                        "usage": usage,
+                        "error": None,
+                    }
+                except Exception as e:
+                    last_error = str(e)
+                    lowered_err = last_error.lower()
+                    is_daily_quota = any(
+                        marker in lowered_err
+                        for marker in ("requests per day", "tokens per day", "(rpd)", "(tpd)")
+                    )
+                    status_code = getattr(e, "status_code", None)
+                    is_rate_limit = status_code == 429 or "rate_limit" in lowered_err or "429" in lowered_err
+                    if is_rate_limit and not is_daily_quota and attempt < max_rate_limit_retries:
+                        delay = _extract_retry_after_seconds(e, attempt)
+                        retry_count += 1
+                        logger.warning(f"Groq rate limit encountered (attempt {attempt + 1}); retrying in {delay:.1f}s")
+                        time.sleep(delay)
+                        continue
+                    logger.error(f"Groq API completion failed: {last_error}", exc_info=True)
+                    break
+        else:
+            last_error = "GROQ_API_KEY is missing or placeholder"
+
+        if LLMService._has_valid_hf_token():
+            logger.warning(
+                "LLMService failing over from Groq (%s) to Hugging Face Inference Router (%s).",
+                last_error,
+                settings.HF_MODEL,
+            )
             try:
-                completion = client.chat.completions.create(**kwargs)
-                choice = completion.choices[0].message
-
-                tool_calls = []
-                if choice.tool_calls:
-                    for tc in choice.tool_calls:
-                        tool_calls.append({
-                            "id": tc.id,
-                            "name": tc.function.name,
-                            "arguments": tc.function.arguments,
-                        })
-
-                usage_obj = getattr(completion, "usage", None)
-                usage = {
-                    "prompt_tokens": int(getattr(usage_obj, "prompt_tokens", 0) or 0),
-                    "completion_tokens": int(getattr(usage_obj, "completion_tokens", 0) or 0),
-                    "total_tokens": int(getattr(usage_obj, "total_tokens", 0) or 0),
-                }
-
-                return {
-                    "content": choice.content or "",
-                    "tool_calls": tool_calls,
-                    "finish_reason": completion.choices[0].finish_reason,
-                    "used_fallback": False,
-                    "retry_count": retry_count,
-                    "usage": usage,
-                    "error": None,
-                }
-            except Exception as e:
-                last_error = str(e)
-                status_code = getattr(e, "status_code", None)
-                is_rate_limit = status_code == 429 or "rate_limit" in last_error.lower() or "429" in last_error
-                if is_rate_limit and attempt < max_rate_limit_retries:
-                    delay = _extract_retry_after_seconds(e, attempt)
-                    retry_count += 1
-                    logger.warning(f"Groq rate limit encountered (attempt {attempt + 1}); retrying in {delay:.1f}s")
-                    time.sleep(delay)
-                    continue
-                logger.error(f"Groq API completion failed: {last_error}", exc_info=True)
-                break
+                hf_res = LLMService._call_huggingface(messages=messages, tools=tools, temperature=temperature)
+                hf_res["retry_count"] = retry_count
+                return hf_res
+            except Exception as hf_exc:
+                hf_error = str(hf_exc)
+                logger.error("Hugging Face failover call also failed: %s", hf_error, exc_info=True)
+                last_error = f"Groq: {last_error}; HuggingFace: {hf_error}"
 
         if not allow_fallback:
             return {
@@ -142,18 +229,22 @@ class LLMService:
                 "tool_calls": [],
                 "finish_reason": "error",
                 "used_fallback": True,
+                "provider": "none",
+                "provider_fallback": False,
                 "retry_count": retry_count,
                 "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
-                "error": last_error or "Groq API completion failed",
+                "error": last_error or "LLM providers unavailable while allow_fallback=False",
             }
 
         logger.warning(
-            "LLMService falling back to local deterministic tool-selection reasoning after Groq API failure: %s",
+            "LLMService falling back to local deterministic tool-selection reasoning after provider failure: %s",
             last_error,
         )
         fallback = LLMService._mock_reasoning(messages)
         fallback["retry_count"] = retry_count
         fallback["error"] = last_error
+        fallback["provider"] = "mock_fallback"
+        fallback["provider_fallback"] = False
         return fallback
 
     @staticmethod

@@ -28,6 +28,9 @@ services:
       JAVA_BACKEND_URL: http://backend:8080
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      HF_BASE_URL: ${HF_BASE_URL:-https://router.huggingface.co/v1}
+      HF_TOKEN: ${HF_TOKEN:-}
+      HF_MODEL: ${HF_MODEL:-Qwen/Qwen2.5-72B-Instruct}
       AI_INTERNAL_API_KEY: ${AI_INTERNAL_API_KEY:-cinebook-internal-secret-key-change-in-production}
       ENVIRONMENT: development
       LOG_LEVEL: INFO
@@ -54,6 +57,9 @@ services:
       AI_INTERNAL_API_KEY: ${AI_INTERNAL_API_KEY:-cinebook-internal-secret-key-change-in-production}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      HF_BASE_URL: ${HF_BASE_URL:-https://router.huggingface.co/v1}
+      HF_TOKEN: ${HF_TOKEN:-}
+      HF_MODEL: ${HF_MODEL:-Qwen/Qwen2.5-72B-Instruct}
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       FRONTEND_URL: http://localhost:3000/
     depends_on:

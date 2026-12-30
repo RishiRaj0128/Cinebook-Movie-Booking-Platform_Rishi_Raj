@@ -250,7 +250,64 @@ def test_guardrail_allows_natural_plot_queries_and_fallback_logs_warning(monkeyp
     assert check_domain_guardrail("high stakes robbery heist gang") is None
 
     monkeypatch.setattr("app.services.llm_service.settings.GROQ_API_KEY", "")
+    monkeypatch.setattr("app.services.llm_service.settings.HF_TOKEN", "")
     with caplog.at_level("WARNING"):
         res = LLMService.call_llm([{"role": "user", "content": "space travel black hole wormhole"}])
     assert res["used_fallback"] is True
     assert any("falling back" in rec.message.lower() for rec in caplog.records)
+
+
+def test_huggingface_failover_and_clean_synthesis_prompt(monkeypatch, caplog):
+    monkeypatch.setattr("app.services.llm_service.settings.GROQ_API_KEY", "")
+    monkeypatch.setattr("app.services.llm_service.settings.HF_TOKEN", "hf_test_token_123456")
+
+    class FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "choices": [{
+                    "message": {"content": "Dune: Part Three plays in Mumbai.", "tool_calls": []},
+                    "finish_reason": "stop",
+                }],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20},
+            }
+
+    captured = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured["url"] = url
+        captured["payload"] = json
+        return FakeResp()
+
+    monkeypatch.setattr("app.services.llm_service.httpx.post", fake_post)
+    with caplog.at_level("WARNING"):
+        res = LLMService.call_llm([{"role": "user", "content": "Recommend space movies"}])
+
+    assert res["provider"] == "huggingface"
+    assert res["provider_fallback"] is True
+    assert res["used_fallback"] is False
+    assert "Dune: Part Three" in res["content"]
+    assert any("failing over" in rec.message.lower() for rec in caplog.records)
+
+    from app.agents.nodes import generate_final_response_node
+    state = {
+        "query": "Showtimes for Dune",
+        "messages": [
+            {"role": "user", "content": "Showtimes for Dune"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "tc1", "type": "function", "function": {"name": "get_showtimes", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "tc1", "name": "get_showtimes", "content": "{}"},
+        ],
+        "executed_tools": [{"tool_name": "get_showtimes", "output": {"available_slots": []}}],
+        "final_response": None,
+        "llm_error": None,
+        "allow_fallback": False,
+        "used_fallback": False,
+        "provider_fallback": False,
+        "retry_count": 0,
+    }
+    synth_out = generate_final_response_node(state)
+    assert "Dune: Part Three" in synth_out["final_response"]
+    assert "tools" not in captured["payload"]
+    assert all("tool_calls" not in m and m["role"] != "tool" for m in captured["payload"]["messages"])

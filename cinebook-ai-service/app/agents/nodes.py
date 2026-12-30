@@ -53,6 +53,8 @@ def agent_reasoning_node(state: AgentState) -> Dict[str, Any]:
     new_tool_calls = llm_output.get("tool_calls", [])
     response_content = llm_output.get("content", "")
     used_fallback = bool(state.get("used_fallback", False) or llm_output.get("used_fallback", False))
+    provider_fallback = bool(state.get("provider_fallback", False) or llm_output.get("provider_fallback", False))
+    provider = llm_output.get("provider")
     retry_count = int(state.get("retry_count", 0)) + int(llm_output.get("retry_count", 0))
     llm_error = llm_output.get("error") or state.get("llm_error")
     usage = llm_output.get("usage") or {}
@@ -62,6 +64,8 @@ def agent_reasoning_node(state: AgentState) -> Dict[str, Any]:
         "final_response": response_content if not new_tool_calls else None,
         "iteration_count": state["iteration_count"] + 1,
         "used_fallback": used_fallback,
+        "provider_fallback": provider_fallback,
+        "providers_used": [provider] if provider else [],
         "retry_count": retry_count,
         "llm_error": llm_error,
         "token_usage": [usage] if usage else [],
@@ -157,10 +161,27 @@ def generate_final_response_node(state: AgentState) -> Dict[str, Any]:
             "used_fallback": True,
         }
 
-    messages = [
-        {"role": "system", "content": SYSTEM_AGENT_PROMPT},
-        *state["messages"],
-    ]
+    # Summarize prior tool outputs as plain text so Groq/OpenAI synthesis does not receive
+    # assistant tool_calls history alongside tools=None (which triggers 400 tool_use_failed).
+    tool_outputs = state.get("executed_tools") or []
+    if tool_outputs:
+        serialized_tools = json.dumps(tool_outputs, default=str)[:6000]
+        synthesis_prompt = (
+            f"User request: {state['query']}\n\n"
+            f"Executed tool results:\n{serialized_tools}\n\n"
+            "Synthesize a clear, concise final answer grounded strictly in the tool results above. "
+            "Do NOT request or invoke any tools."
+        )
+        messages = [
+            {"role": "system", "content": SYSTEM_AGENT_PROMPT},
+            {"role": "user", "content": synthesis_prompt},
+        ]
+    else:
+        messages = [
+            {"role": "system", "content": SYSTEM_AGENT_PROMPT},
+            {"role": "user", "content": state["query"]},
+        ]
+
     llm_output = LLMService.call_llm(
         messages=messages,
         tools=None,
@@ -168,6 +189,8 @@ def generate_final_response_node(state: AgentState) -> Dict[str, Any]:
     )
     usage = llm_output.get("usage") or {}
     used_fallback = bool(state.get("used_fallback", False) or llm_output.get("used_fallback", False))
+    provider_fallback = bool(state.get("provider_fallback", False) or llm_output.get("provider_fallback", False))
+    provider = llm_output.get("provider")
     retry_count = int(state.get("retry_count", 0)) + int(llm_output.get("retry_count", 0))
     llm_error = llm_output.get("error") or state.get("llm_error")
     content = llm_output.get("content") or (
@@ -177,6 +200,8 @@ def generate_final_response_node(state: AgentState) -> Dict[str, Any]:
     return {
         "final_response": content,
         "used_fallback": used_fallback,
+        "provider_fallback": provider_fallback,
+        "providers_used": [provider] if provider else [],
         "retry_count": retry_count,
         "llm_error": llm_error,
         "token_usage": [usage] if usage else [],
