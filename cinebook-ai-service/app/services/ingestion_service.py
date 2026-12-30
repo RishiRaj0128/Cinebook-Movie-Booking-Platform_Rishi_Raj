@@ -9,11 +9,19 @@ from app.services.embedding_service import EmbeddingService
 
 class IngestionService:
     @staticmethod
-    def index_movie(db: Session, movie: Movie, force: bool = False) -> bool:
+    def index_movie(
+        db: Session,
+        movie: Movie,
+        force: bool = False,
+        require_real_embeddings: bool = True,
+    ) -> bool:
         """
         Generates and stores vector embedding for a single movie.
         Skips computation if source_text_hash matches existing stored version.
         """
+        if require_real_embeddings:
+            EmbeddingService.assert_real_embeddings()
+
         source_text = EmbeddingService.prepare_movie_text(
             title=movie.title,
             genre=movie.genre,
@@ -34,7 +42,7 @@ class IngestionService:
             return False
 
         # Generate new 384-dimensional vector
-        vector = EmbeddingService.embed_text(source_text)
+        vector = EmbeddingService.embed_text(source_text, require_real=require_real_embeddings)
 
         if existing:
             existing.embedding = vector
@@ -60,16 +68,36 @@ class IngestionService:
         return True
 
     @classmethod
-    def index_all_movies(cls, db: Session, force: bool = False) -> Dict[str, int]:
+    def index_all_movies(
+        cls,
+        db: Session,
+        force: bool = False,
+        require_real_embeddings: bool = True,
+    ) -> Dict[str, Any]:
         """
         Iterates over all active catalog movies and indexes any missing or changed entries.
         """
+        if require_real_embeddings:
+            EmbeddingService.assert_real_embeddings()
+
         movies = db.query(Movie).filter(Movie.is_active == True).all()
-        stats = {"total": len(movies), "indexed": 0, "skipped": 0, "failed": 0}
+        stats: Dict[str, Any] = {
+            "total": len(movies),
+            "indexed": 0,
+            "skipped": 0,
+            "failed": 0,
+            "embedding_model": settings.EMBEDDING_MODEL_NAME,
+            "mock_embeddings_active": EmbeddingService.is_using_mock(),
+        }
 
         for movie in movies:
             try:
-                changed = cls.index_movie(db, movie, force=force)
+                changed = cls.index_movie(
+                    db,
+                    movie,
+                    force=force,
+                    require_real_embeddings=require_real_embeddings,
+                )
                 if changed:
                     stats["indexed"] += 1
                 else:

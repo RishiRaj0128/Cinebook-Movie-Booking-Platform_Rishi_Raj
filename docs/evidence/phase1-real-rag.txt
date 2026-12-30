@@ -1,0 +1,154 @@
+﻿==================================================================
+CineBook Phase 1: Real RAG Ingestion & pgvector Verification
+Timestamp (UTC): 2026-12-30T06:57:02Z
+Branch: feat/phase1-real-rag (aadbe06)
+==================================================================
+
+--- 1. PostgreSQL Before Ingestion ---
+                           List of installed extensions
+  Name  | Version | Schema |                     Description                      
+--------+---------+--------+------------------------------------------------------
+ vector | 0.8.7   | public | vector data type and ivfflat and hnsw access methods
+(1 row)
+
+ active_movies 
+---------------
+           134
+(1 row)
+
+ embeddings_before 
+-------------------
+                 0
+(1 row)
+
+
+--- 2. Ingestion Run 1 (Real BAAI/bge-small-en-v1.5 + Hybrid Verify) ---
+$ python scripts/ingest_movies.py --verify-query "space travel black hole wormhole"
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1798613849.280841   25020 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1798613856.411198   25020 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+{
+  "database_host": "localhost",
+  "database_name": "cinebook",
+  "pgvector_version": "0.8.7",
+  "hnsw_index": "idx_movie_embeddings_vector_hnsw",
+  "total": 134,
+  "indexed": 134,
+  "skipped": 0,
+  "failed": 0,
+  "embedding_model": "BAAI/bge-small-en-v1.5",
+  "mock_embeddings_active": false,
+  "embeddings_in_db": 134,
+  "verify_query": "space travel black hole wormhole",
+  "verify_results": [
+    {
+      "title": "Dune",
+      "similarity_score": 0.158,
+      "retrieval_method": "hybrid"
+    },
+    {
+      "title": "Project Hail Mary",
+      "similarity_score": 0.1569,
+      "retrieval_method": "hybrid"
+    },
+    {
+      "title": "Dune: Part Two",
+      "similarity_score": 0.1148,
+      "retrieval_method": "vector"
+    },
+    {
+      "title": "The Lost Capital of Atlantis",
+      "similarity_score": 0.1129,
+      "retrieval_method": "vector"
+    },
+    {
+      "title": "Dune: Part Three",
+      "similarity_score": 0.1094,
+      "retrieval_method": "vector"
+    }
+  ]
+}
+Exit Code: 0
+
+--- 3. Ingestion Run 2 (Idempotency Check) ---
+$ python scripts/ingest_movies.py
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1798613933.639288   24936 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1798613939.532728   24936 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+{
+  "database_host": "localhost",
+  "database_name": "cinebook",
+  "pgvector_version": "0.8.7",
+  "hnsw_index": "idx_movie_embeddings_vector_hnsw",
+  "total": 134,
+  "indexed": 0,
+  "skipped": 134,
+  "failed": 0,
+  "embedding_model": "BAAI/bge-small-en-v1.5",
+  "mock_embeddings_active": false,
+  "embeddings_in_db": 134
+}
+Exit Code: 0
+
+--- 4. Pure Vector (hybrid=False) vs Hybrid (hybrid=True) via RetrievalService ---
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1798613988.801379   25648 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1798613995.999630   25648 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+VECTOR_ONLY_TOP5: [{"title": "Project Hail Mary", "score": 0.6293, "method": "vector"}, {"title": "The Lost Capital of Atlantis", "score": 0.6251, "method": "vector"}, {"title": "Dune: Part Two", "score": 0.6241, "method": "vector"}, {"title": "Dune", "score": 0.6181, "method": "vector"}, {"title": "Poor Things", "score": 0.6169, "method": "vector"}]
+HYBRID_RRF_TOP5: [{"title": "Project Hail Mary", "score": 0.1639, "method": "hybrid"}, {"title": "The Lost Capital of Atlantis", "score": 0.1129, "method": "vector"}, {"title": "Dune: Part Two", "score": 0.1111, "method": "vector"}, {"title": "Dune", "score": 0.1094, "method": "vector"}, {"title": "Poor Things", "score": 0.1077, "method": "vector"}]
+Exit Code: 0
+
+--- 5. PostgreSQL After Ingestion (Counts, Vector Dim, Cosine Query Plan) ---
+    embedding_model     | model_version | row_count | dims 
+------------------------+---------------+-----------+------
+ BAAI/bge-small-en-v1.5 | v1.5          |       134 |  384
+(1 row)
+
+SET
+                                      QUERY PLAN                                      
+--------------------------------------------------------------------------------------
+ Limit
+   InitPlan 1 (returns $0)
+     ->  Limit
+           ->  Seq Scan on movie_embeddings
+   InitPlan 2 (returns $1)
+     ->  Limit
+           ->  Seq Scan on movie_embeddings movie_embeddings_1
+   ->  Nested Loop
+         ->  Index Scan using idx_movie_embeddings_vector_hnsw on movie_embeddings me
+               Order By: (embedding <=> $1)
+         ->  Index Scan using movies_pkey on movies m
+               Index Cond: (id = me.movie_id)
+(12 rows)
+
+
+--- 6. Fail-Loudly Check (USE_MOCK_EMBEDDINGS=true during strict evaluation) ---
+$ USE_MOCK_EMBEDDINGS=true ENVIRONMENT=testing python -m app.evaluation.runner --require-real-embeddings
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "D:\Movie Booking System-II\cinebook-ai-service\app\evaluation\runner.py", line 395, in <module>
+    main()
+    ~~~~^^
+  File "D:\Movie Booking System-II\cinebook-ai-service\app\evaluation\runner.py", line 380, in main
+    summary = run_evaluation(
+        mode=args.mode,
+        limit=args.limit,
+        require_real_embeddings=True if args.require_real_embeddings or args.mode == "live" else False,
+    )
+  File "D:\Movie Booking System-II\cinebook-ai-service\app\evaluation\runner.py", line 217, in run_evaluation
+    EmbeddingService.assert_real_embeddings()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "D:\Movie Booking System-II\cinebook-ai-service\app\services\embedding_service.py", line 123, in assert_real_embeddings
+    get_embedding_model(allow_fallback=False)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Movie Booking System-II\cinebook-ai-service\app\services\embedding_service.py", line 28, in get_embedding_model
+    raise RuntimeError(
+        "Real embeddings required, but USE_MOCK_EMBEDDINGS=true or ENVIRONMENT=testing is active."
+    )
+RuntimeError: Real embeddings required, but USE_MOCK_EMBEDDINGS=true or ENVIRONMENT=testing is active.
+=== CineBook AI Evaluation (Mode: OFFLINE) ===
+Exit Code: 1 (expected non-zero)
