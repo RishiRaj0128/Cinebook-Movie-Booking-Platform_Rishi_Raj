@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     # Groq LLM Configuration (Primary)
     GROQ_API_KEY: str = ""
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
-    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_MODEL: str = "qwen/qwen3.8-27b"
     GROQ_TEMPERATURE: float = 0.3
     GROQ_MAX_TOKENS: int = 1024
     GROQ_TIMEOUT_SECONDS: float = 15.0

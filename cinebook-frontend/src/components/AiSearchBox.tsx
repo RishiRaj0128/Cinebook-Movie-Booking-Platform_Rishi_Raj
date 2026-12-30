@@ -95,7 +95,7 @@ export const AiSearchBox: React.FC<AiSearchBoxProps> = ({ onSelectMovieTitle }) 
                 CineBook AI Concierge
               </h3>
               <p className="m-0 text-xs text-slate-400">
-                Powered by Groq (openai/gpt-oss-120b) + pgvector Hybrid Semantic Search
+                Powered by Groq (qwen/qwen3.8-27b) + pgvector Hybrid Semantic Search
               </p>
             </div>
           </div>

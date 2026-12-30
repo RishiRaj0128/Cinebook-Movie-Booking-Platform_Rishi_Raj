@@ -91,7 +91,7 @@ def record_embedding_latency(duration_seconds: float) -> None:
     EMBEDDING_LATENCY.observe(duration_seconds)
 
 
-def record_tokens(count: int, model: str = "openai/gpt-oss-120b", token_type: str = "total") -> None:
+def record_tokens(count: int, model: str = "qwen/qwen3.8-27b", token_type: str = "total") -> None:
     """Record LLM token usage."""
     if count > 0:
         LLM_TOKEN_COUNT.labels(model=model, type=token_type).inc(count)

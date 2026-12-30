@@ -27,11 +27,11 @@ def test_recording_functions_observe_without_error(client):
     record_tool_execution(tool_name="search_movies", status="success")
     record_retrieval_latency(duration_seconds=0.042, mode="hybrid")
     record_embedding_latency(duration_seconds=0.015)
-    record_tokens(count=150, model="openai/gpt-oss-120b", token_type="total")
+    record_tokens(count=150, model="qwen/qwen3.8-27b", token_type="total")
 
     # Verify they appear in the metrics output
     response = client.get("/metrics")
     assert response.status_code == 200
     assert 'tool_name="search_movies"' in response.text
     assert 'mode="hybrid"' in response.text
-    assert 'model="openai/gpt-oss-120b"' in response.text
+    assert 'model="qwen/qwen3.8-27b"' in response.text

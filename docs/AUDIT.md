@@ -74,7 +74,7 @@ All versions below are verified directly from source configuration files (`pom.x
 | `TMDB_BASE_URL` | `tmdb.base-url` | Defaults to `https://api.tmdb.org/3` |
 | `GROQ_BASE_URL` | `spring.ai.openai.base-url` | Defaults to `https://api.groq.com/openai` |
 | `GROQ_API_KEY` | `spring.ai.openai.api-key` | Required for Spring AI conversational movie recommendations |
-| `GROQ_MODEL` | `spring.ai.openai.chat.options.model` | Defaults to `openai/gpt-oss-120b` |
+| `GROQ_MODEL` | `spring.ai.openai.chat.options.model` | Defaults to `qwen/qwen3.8-27b` |
 | `RAZORPAY_KEY_ID` | `razorpay.key-id` | Razorpay merchant public key identifier |
 | `RAZORPAY_KEY_SECRET` | `razorpay.key-secret` | Razorpay merchant API secret |
 | `RAZORPAY_WEBHOOK_SECRET`| `razorpay.webhook-secret` | Shared secret for verifying HMAC-SHA256 signatures |
@@ -266,8 +266,8 @@ The repository contains 7 modular workflow files:
 - **Implementation**: `com.cinebook.service.TmdbService` invokes TMDB REST endpoints via Spring WebFlux `WebClient`. Synchronizes Indian cinema releases across Hindi, Telugu, Tamil, and English.
 - **Execution**: Triggered either automatically during bootstrap via `DataInitializer.java` (if `tmdb.api-key` is non-empty) or on-demand via `POST /api/tmdb/sync`.
 
-### 6.3 Groq AI (`openai/gpt-oss-120b`)
-- **Configuration**: Uses Spring AI OpenAI adapter (`spring.ai.openai.*`) pointing to Groq's API endpoint `https://api.groq.com/openai`, with API key `GROQ_API_KEY` and model `openai/gpt-oss-120b`.
+### 6.3 Groq AI (`qwen/qwen3.8-27b`)
+- **Configuration**: Uses Spring AI OpenAI adapter (`spring.ai.openai.*`) pointing to Groq's API endpoint `https://api.groq.com/openai`, with API key `GROQ_API_KEY` and model `qwen/qwen3.8-27b`.
 - **Implementation**: `com.cinebook.service.RecommendationService` uses `OpenAiChatModel` to process natural language queries and recommend movies currently in catalog. Exposed via `AiController` (`GET /api/ai/recommend`).
 
 ### 6.4 Razorpay & Webhook Gateway

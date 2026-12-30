@@ -48,7 +48,7 @@ Java Spring Boot (Port 8080) ──── (REST API) ────► CineBook AI
    ```env
    DATABASE_URL=postgresql://postgres:postgres@localhost:5432/cinebook
    GROQ_API_KEY=your_groq_api_key_here
-   GROQ_MODEL=openai/gpt-oss-120b
+   GROQ_MODEL=qwen/qwen3.8-27b
    AI_INTERNAL_API_KEY=cinebook-internal-secret
    ```
 

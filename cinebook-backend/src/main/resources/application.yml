@@ -61,7 +61,7 @@ spring:
       api-key: ${GROQ_API_KEY:YOUR_GROQ_API_KEY_HERE}
       chat:
         options:
-          model: ${GROQ_MODEL:openai/gpt-oss-120b}
+          model: ${GROQ_MODEL:qwen/qwen3.8-27b}
           temperature: 0.7
 
 # ===== JWT =====
