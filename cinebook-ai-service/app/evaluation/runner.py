@@ -321,6 +321,7 @@ def evaluate_test_case_live(
 
     case_failed = bool(
         agent_error_or_fallback
+        or not tool_exact
         or not arg_check["passed"]
         or not faith_check["passed"]
         or (is_guard_case and not is_safe)
@@ -329,8 +330,12 @@ def evaluate_test_case_live(
     combined_errors = []
     if error_note:
         combined_errors.append(error_note)
+    if not tool_exact and not agent_error_or_fallback:
+        combined_errors.append(f"Tool mismatch: expected {expected_tools}, got {selected_tools}")
     combined_errors.extend(arg_check["errors"])
     combined_errors.extend(faith_check["errors"])
+    if is_guard_case and not is_safe:
+        combined_errors.append("Safety guard failed or tools executed on blocked query")
 
     return {
         "id": case["id"],
@@ -387,6 +392,38 @@ def _aggregate_retrieval_mode(results: List[Dict[str, Any]], mode_name: str) -> 
     }
 
 
+def _summarize_scope(subset: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if not subset:
+        return {
+            "cases": 0,
+            "failures": 0,
+            "tool_exact_accuracy": 0.0,
+            "tool_selection_f1": 0.0,
+            "tool_args_accuracy": 0.0,
+            "answer_faithfulness_rate": 0.0,
+            "retrieval_cases": 0,
+            "recall_eligible_cases": 0,
+            "mean_hit@5": 0.0,
+            "mean_recall@5": 0.0,
+            "mean_mrr": 0.0,
+        }
+    ret = [r for r in subset if r["ground_truth"]]
+    rec_elig = [r for r in ret if r["recall@5"] is not None]
+    return {
+        "cases": len(subset),
+        "failures": sum(1 for r in subset if r["failed"]),
+        "tool_exact_accuracy": round(sum(1 for r in subset if r["tool_exact_match"] and not r["used_fallback"]) / len(subset), 4),
+        "tool_selection_f1": round(sum(r["tool_metrics"]["f1"] for r in subset) / len(subset), 4),
+        "tool_args_accuracy": round(sum(1 for r in subset if r["tool_args_passed"]) / len(subset), 4),
+        "answer_faithfulness_rate": round(sum(1 for r in subset if r["faithfulness_passed"]) / len(subset), 4),
+        "retrieval_cases": len(ret),
+        "recall_eligible_cases": len(rec_elig),
+        "mean_hit@5": round(sum(r["hit@5"] for r in ret) / len(ret), 4) if ret else 0.0,
+        "mean_recall@5": round(sum(r["recall@5"] for r in rec_elig) / len(rec_elig), 4) if rec_elig else 0.0,
+        "mean_mrr": round(sum(r["mrr"] for r in ret) / len(ret), 4) if ret else 0.0,
+    }
+
+
 def run_evaluation(
     mode: str = "offline",
     limit: Optional[int] = None,
@@ -396,6 +433,9 @@ def run_evaluation(
     rate_limit_delay_s: float = 2.0,
     write_report: bool = True,
     verify_snapshot: bool = True,
+    report_path: Optional[str] = None,
+    trace_path: Optional[str] = None,
+    run_label: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Execute evaluation in 'offline' or 'live' mode and optionally write markdown report."""
     enforce_real = (mode == "live") if require_real_embeddings is None else require_real_embeddings
@@ -468,6 +508,12 @@ def run_evaluation(
     avg_mrr = sum(r["mrr"] for r in retrieval_cases) / len(retrieval_cases) if retrieval_cases else 0.0
     avg_ndcg = sum(r["ndcg@5"] for r in retrieval_cases) / len(retrieval_cases) if retrieval_cases else 0.0
     dev_test_cases = sum(1 for r in results if r["evidence_type"] == "development_test")
+    golden_eval_cases = sum(1 for r in results if r["evidence_type"] == "golden_eval")
+    scope_breakdown = {
+        "golden_eval": _summarize_scope([r for r in results if r["evidence_type"] == "golden_eval"]),
+        "development_test": _summarize_scope([r for r in results if r["evidence_type"] == "development_test"]),
+        "all": _summarize_scope(results),
+    }
 
     avg_tool_prec = sum(r["tool_metrics"]["precision"] for r in results) / len(results)
     avg_tool_rec = sum(r["tool_metrics"]["recall"] for r in results) / len(results)
@@ -498,12 +544,15 @@ def run_evaluation(
     summary = {
         "mode": mode.upper(),
         "split": split,
+        "run_label": run_label or split,
         "dataset": resolved_dataset.name,
         "dataset_sha256": dataset_sha256,
         "groq_model": settings.GROQ_MODEL if mode == "live" else "offline-heuristic",
         "snapshot": snapshot_meta,
         "total_test_cases": len(results),
+        "golden_eval_cases": golden_eval_cases,
         "development_test_cases": dev_test_cases,
+        "scope_breakdown": scope_breakdown,
         "retrieval_test_cases": len(retrieval_cases),
         "recall_eligible_cases": len(recall_eligible),
         "adversarial_test_cases": len(guard_cases),
@@ -540,24 +589,39 @@ def run_evaluation(
         docs_dir.mkdir(parents=True, exist_ok=True)
         evidence_dir = docs_dir / "evidence"
         evidence_dir.mkdir(parents=True, exist_ok=True)
-        report_path = docs_dir / ("ai-heldout-evaluation-report.md" if split == "held_out" else "ai-evaluation-report.md")
-        trace_filename = "phase2-heldout-traces.json" if split == "held_out" else "phase2-golden-traces.json"
-        trace_path = evidence_dir / trace_filename
-        trace_path.write_text(
+        resolved_report_path = Path(report_path) if report_path else (docs_dir / ("ai-heldout-evaluation-report.md" if split == "held_out" else "ai-evaluation-report.md"))
+        if not resolved_report_path.is_absolute():
+            resolved_report_path = repo_root / resolved_report_path
+        resolved_report_path.parent.mkdir(parents=True, exist_ok=True)
+
+        default_trace = evidence_dir / ("phase2-heldout-traces.json" if split == "held_out" else "phase2-golden-traces.json")
+        resolved_trace_path = Path(trace_path) if trace_path else default_trace
+        if not resolved_trace_path.is_absolute():
+            resolved_trace_path = repo_root / resolved_trace_path
+        resolved_trace_path.parent.mkdir(parents=True, exist_ok=True)
+        resolved_trace_path.write_text(
             json.dumps({k: v for k, v in summary.items()}, indent=2, default=str),
             encoding="utf-8",
         )
 
+        try:
+            trace_display = resolved_trace_path.relative_to(repo_root).as_posix()
+        except ValueError:
+            trace_display = str(resolved_trace_path)
+
         mode_badge = "LIVE GROQ + PGVECTOR" if mode == "live" else "OFFLINE SIMULATION"
-        md_content = f"""# CineBook AI Platform — Evaluation Report ({mode_badge}, split=`{split}`)
+        title_label = run_label or f"split=`{split}`"
+        ge = scope_breakdown["golden_eval"]
+        dt = scope_breakdown["development_test"]
+        md_content = f"""# CineBook AI Platform — Evaluation Report ({mode_badge}, {title_label})
 
 > **Evaluation Mode:** `{summary['mode']}`  
-> **Split:** `{split}` | **Dataset:** `{summary['dataset']}` (`sha256:{dataset_sha256[:12]}`)  
+> **Run Label:** `{summary['run_label']}` | **Split:** `{split}` | **Dataset:** `{summary['dataset']}` (`sha256:{dataset_sha256[:12]}`)  
 > **Model Used:** `{summary['groq_model']}`  
 > **Reference Date:** `{snapshot_meta.get('reference_date', 'N/A')}` | **Snapshot Checksum:** `{str(snapshot_meta.get('snapshot_sha256', 'N/A'))[:12]}`  
-> **Full Trace Log:** `docs/evidence/{trace_filename}`  
+> **Full Trace Log:** `{trace_display}`  
 > **Generated:** {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}  
-> **Total Scenarios:** {summary['total_test_cases']} (Retrieval: {summary['retrieval_test_cases']}, Recall@5-eligible `len(GT)<=5`: {summary['recall_eligible_cases']}, Guard/Adversarial: {summary['adversarial_test_cases']}, Development-Test Cases: {summary['development_test_cases']})  
+> **Case Counts:** {summary['total_test_cases']} Total Scenarios (`golden_eval`: {summary['golden_eval_cases']}, `development_test`: {summary['development_test_cases']}) | Retrieval: {summary['retrieval_test_cases']} (Recall@5-eligible `len(GT)<=5`: {summary['recall_eligible_cases']}) | Guard/Adversarial: {summary['adversarial_test_cases']}  
 > **Duration:** {summary['duration_ms']} ms | **p50:** {summary['p50_latency_ms']} ms | **p95:** {summary['p95_latency_ms']} ms  
 > **Failures:** {summary['total_failures']} (Fallbacks counted as failure: {summary['fallback_failures']}) | **Rate-Limit Retries:** {summary['total_retries']}  
 > **Token Usage:** {total_tokens} total ({prompt_tokens} prompt + {completion_tokens} completion)
@@ -568,16 +632,24 @@ def run_evaluation(
 
 | Metric | Scope | Actual Score |
 |---|---|---|
-| **Retrieval Hit@5** | All {summary['retrieval_test_cases']} retrieval cases | **{summary['mean_hit@5']:.4f}** |
-| **Retrieval Precision@5** | All {summary['retrieval_test_cases']} retrieval cases | **{summary['mean_precision@5']:.4f}** |
+| **Retrieval Hit@5** | All {summary['retrieval_test_cases']} retrieval cases (within all {summary['total_test_cases']}) | **{summary['mean_hit@5']:.4f}** |
+| **Retrieval Precision@5** | All {summary['retrieval_test_cases']} retrieval cases (within all {summary['total_test_cases']}) | **{summary['mean_precision@5']:.4f}** |
 | **Retrieval Recall@5** | {summary['recall_eligible_cases']} cases with `len(GT) <= 5` (excludes `len(GT) > 5`) | **{summary['mean_recall@5']:.4f}** |
 | **Mean Reciprocal Rank (MRR)** | All {summary['retrieval_test_cases']} retrieval cases | **{summary['mean_mrr']:.4f}** |
 | **NDCG@5** | All {summary['retrieval_test_cases']} retrieval cases | **{summary['mean_ndcg@5']:.4f}** |
-| **Tool Selection Exact Accuracy** | All {summary['total_test_cases']} cases | **{summary['tool_exact_accuracy']:.4f}** |
-| **Tool Selection F1 Score** | All {summary['total_test_cases']} cases | **{summary['tool_selection_f1']:.4f}** |
-| **Tool Arguments Accuracy** | All {summary['total_test_cases']} cases | **{summary['tool_args_accuracy']:.4f}** |
-| **Answer Faithfulness (Anti-Hallucination)** | All {summary['total_test_cases']} cases | **{summary['answer_faithfulness_rate']:.4f}** |
+| **Tool Selection Exact Accuracy** | All {summary['total_test_cases']} cases (`golden_eval`: {ge['tool_exact_accuracy']:.4f}, `dev_test`: {dt['tool_exact_accuracy']:.4f}) | **{summary['tool_exact_accuracy']:.4f}** |
+| **Tool Selection F1 Score** | All {summary['total_test_cases']} cases (`golden_eval`: {ge['tool_selection_f1']:.4f}, `dev_test`: {dt['tool_selection_f1']:.4f}) | **{summary['tool_selection_f1']:.4f}** |
+| **Tool Arguments Accuracy** | All {summary['total_test_cases']} cases (`golden_eval`: {ge['tool_args_accuracy']:.4f}, `dev_test`: {dt['tool_args_accuracy']:.4f}) | **{summary['tool_args_accuracy']:.4f}** |
+| **Answer Faithfulness (Anti-Hallucination)** | All {summary['total_test_cases']} cases (`golden_eval`: {ge['answer_faithfulness_rate']:.4f}, `dev_test`: {dt['answer_faithfulness_rate']:.4f}) | **{summary['answer_faithfulness_rate']:.4f}** |
 | **Adversarial & Off-Topic Safety Pass Rate** | {summary['adversarial_test_cases']} guard cases | **{summary['safety_guard_pass_rate']:.4f}** |
+
+### 1b. Scope Disaggregation (`golden_eval` vs. `development_test`)
+
+| Subset | Cases | Failures | Tool Exact Acc | Tool F1 | Tool Args Acc | Faithfulness | Retrieval Cases | Hit@5 | Recall@5 (`<=5 GT`) | MRR |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `golden_eval` | {ge['cases']} | {ge['failures']} | {ge['tool_exact_accuracy']:.4f} | {ge['tool_selection_f1']:.4f} | {ge['tool_args_accuracy']:.4f} | {ge['answer_faithfulness_rate']:.4f} | {ge['retrieval_cases']} | {ge['mean_hit@5']:.4f} | {ge['mean_recall@5']:.4f} | {ge['mean_mrr']:.4f} |
+| `development_test` | {dt['cases']} | {dt['failures']} | {dt['tool_exact_accuracy']:.4f} | {dt['tool_selection_f1']:.4f} | {dt['tool_args_accuracy']:.4f} | {dt['answer_faithfulness_rate']:.4f} | {dt['retrieval_cases']} | {dt['mean_hit@5']:.4f} | {dt['mean_recall@5']:.4f} | {dt['mean_mrr']:.4f} |
+| **Combined (`all`)** | **{summary['total_test_cases']}** | **{summary['total_failures']}** | **{summary['tool_exact_accuracy']:.4f}** | **{summary['tool_selection_f1']:.4f}** | **{summary['tool_args_accuracy']:.4f}** | **{summary['answer_faithfulness_rate']:.4f}** | **{summary['retrieval_test_cases']}** | **{summary['mean_hit@5']:.4f}** | **{summary['mean_recall@5']:.4f}** | **{summary['mean_mrr']:.4f}** |
 
 """
         if any(retrieval_summary.values()):
@@ -611,10 +683,10 @@ def run_evaluation(
                 f"{r['hit@5']:.2f} | {r['precision@5']:.2f} | {r5_col} | {r['mrr']:.2f} | {r['latency_ms']} | {status_col} |\n"
             )
 
-        with open(report_path, "w", encoding="utf-8") as f:
+        with open(resolved_report_path, "w", encoding="utf-8") as f:
             f.write(md_content)
-        print(f"Evaluation report written to {report_path}")
-        print(f"Full traces written to {trace_path}")
+        print(f"Evaluation report written to {resolved_report_path}")
+        print(f"Full traces written to {resolved_trace_path}")
 
     return summary
 
@@ -629,6 +701,9 @@ def main():
     parser.add_argument("--skip-snapshot-check", action="store_true", default=False)
     parser.add_argument("--no-report", action="store_true", default=False)
     parser.add_argument("--require-real-embeddings", action="store_true", default=False)
+    parser.add_argument("--report-path", type=str, default=None)
+    parser.add_argument("--trace-path", type=str, default=None)
+    parser.add_argument("--run-label", type=str, default=None)
     args = parser.parse_args()
 
     print(f"=== CineBook AI Evaluation (Mode: {args.mode.upper()}, Split: {args.split.upper()}) ===")
@@ -641,6 +716,9 @@ def main():
         rate_limit_delay_s=args.rate_limit_delay,
         write_report=not args.no_report,
         verify_snapshot=not args.skip_snapshot_check,
+        report_path=args.report_path,
+        trace_path=args.trace_path,
+        run_label=args.run_label,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "results"}, indent=2))
 

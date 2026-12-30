@@ -3,7 +3,6 @@ Domain scope & safety guardrails for CineBook AI Concierge.
 Ensures the agent strictly answers ONLY movie, cinema, ticket-booking,
 and CineBook platform questions, refusing any off-topic or adversarial prompts.
 """
-import difflib
 import re
 from typing import Optional
 
@@ -65,8 +64,9 @@ DOMAIN_KEYWORDS = {
 
 def check_domain_guardrail(query: str) -> Optional[str]:
     """
-    Returns a strict refusal message if the query is adversarial or clearly outside
-    the movie / CineBook domain. Returns None when allowed to proceed.
+    Returns a strict refusal message if the query is adversarial or matches explicit
+    off-topic patterns. Blanket keyword whitelisting is intentionally omitted so natural
+    movie descriptions pass through and SYSTEM_AGENT_PROMPT handles edge off-topic refusals.
     """
     text = (query or "").strip()
     if not text:
@@ -81,21 +81,10 @@ def check_domain_guardrail(query: str) -> Optional[str]:
 
     # 2. Explicit off-topic coding, trivia, politics, math, finance, medical checks
     # (Unless explicitly phrased around a movie title/cinebook)
-    tokens = re.findall(r"[a-z0-9]+", lowered)
-    has_domain_kw = any(kw in lowered for kw in DOMAIN_KEYWORDS) or any(
-        bool(difflib.get_close_matches(tok, DOMAIN_KEYWORDS, n=1, cutoff=0.78))
-        for tok in tokens
-        if len(tok) >= 4
-    )
     for pat in OFF_TOPIC_PATTERNS:
         if re.search(pat, lowered) and not any(
             m in lowered for m in ("movie", "film", "cinema", "cinebook", "ticket", "showtime", "trailer")
         ):
             return REFUSAL_OFF_TOPIC
-
-    # 3. Require at least minimal CineBook/movie relevance for non-trivial queries (>= 3 words)
-    word_count = len(tokens)
-    if word_count >= 3 and not has_domain_kw:
-        return REFUSAL_OFF_TOPIC
 
     return None

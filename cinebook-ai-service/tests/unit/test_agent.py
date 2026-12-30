@@ -242,3 +242,15 @@ def test_live_agent_flags_missing_key_when_fallback_disabled(monkeypatch):
     )
     assert res["used_fallback"] is True
     assert res["error"] is not None
+
+
+def test_guardrail_allows_natural_plot_queries_and_fallback_logs_warning(monkeypatch, caplog):
+    from app.agents.guardrails import check_domain_guardrail
+    assert check_domain_guardrail("space travel black hole wormhole") is None
+    assert check_domain_guardrail("high stakes robbery heist gang") is None
+
+    monkeypatch.setattr("app.services.llm_service.settings.GROQ_API_KEY", "")
+    with caplog.at_level("WARNING"):
+        res = LLMService.call_llm([{"role": "user", "content": "space travel black hole wormhole"}])
+    assert res["used_fallback"] is True
+    assert any("falling back" in rec.message.lower() for rec in caplog.records)

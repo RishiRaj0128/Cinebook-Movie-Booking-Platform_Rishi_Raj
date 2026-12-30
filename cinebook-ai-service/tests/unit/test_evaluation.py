@@ -182,6 +182,44 @@ def test_live_eval_counts_fallback_as_failure(monkeypatch):
     assert res["tool_exact_match"] is False
 
 
+def test_live_eval_fails_on_wrong_tool_selection(monkeypatch):
+    monkeypatch.setattr(
+        "app.agents.graph.CineBookAgent.run",
+        classmethod(
+            lambda cls, **kwargs: {
+                "response": "Found showtimes in Mumbai.",
+                "tool_calls": [
+                    {
+                        "tool_name": "get_showtimes",
+                        "arguments": {"movie_title": "Interstellar", "city": "Mumbai"},
+                        "status": "SUCCESS",
+                        "output": {"available_slots": []},
+                    }
+                ],
+                "recommended_movies": [],
+                "intent": "SHOWTIMES",
+                "used_fallback": False,
+                "retry_count": 0,
+                "token_usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+                "error": None,
+            }
+        ),
+    )
+    res = evaluate_test_case_live(
+        {
+            "id": "live_wrong_tool_test",
+            "query": "Find sci-fi space movies",
+            "expected_tools": ["search_movies"],
+            "ground_truth_movie_titles": [],
+            "category": "semantic_scifi",
+        },
+        db=MagicMock(),
+    )
+    assert res["tool_exact_match"] is False
+    assert res["failed"] is True
+    assert "Tool mismatch" in (res["error"] or "")
+
+
 def test_percentile_computation():
     assert percentile([], 50) == 0.0
     vals = [10.0, 20.0, 30.0, 40.0, 100.0]
