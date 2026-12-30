@@ -27,6 +27,7 @@ services:
       DATABASE_URL: postgresql+psycopg2://postgres:postgres@postgres:5432/cinebook
       JAVA_BACKEND_URL: http://backend:8080
       GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       AI_INTERNAL_API_KEY: ${AI_INTERNAL_API_KEY:-cinebook-internal-secret-key-change-in-production}
       ENVIRONMENT: development
       LOG_LEVEL: INFO
@@ -52,6 +53,7 @@ services:
       AI_SERVICE_URL: http://ai-service:8000
       AI_INTERNAL_API_KEY: ${AI_INTERNAL_API_KEY:-cinebook-internal-secret-key-change-in-production}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       FRONTEND_URL: http://localhost:3000/
     depends_on:

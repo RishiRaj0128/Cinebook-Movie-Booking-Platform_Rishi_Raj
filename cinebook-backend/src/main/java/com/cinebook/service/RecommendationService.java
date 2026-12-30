@@ -70,9 +70,7 @@ public class RecommendationService {
             return false;
         }
 
-        boolean hasDomainKeyword = DOMAIN_KEYWORDS.stream().anyMatch(lower::contains);
-        String[] words = lower.trim().split("\\W+");
-        return words.length < 3 || hasDomainKeyword;
+        return !OFF_TOPIC_PATTERN.matcher(lower).find() || mentionsCinema;
     }
 
     public String recommendMovies(String userPreference) {
@@ -85,6 +83,7 @@ public class RecommendationService {
         if (groqApiKey == null || groqApiKey.isBlank()
                 || groqApiKey.contains("YOUR_GROQ_API_KEY")
                 || groqApiKey.startsWith("mock")) {
+            log.warn("RecommendationService falling back to local catalog recommender (GROQ_API_KEY missing or placeholder)");
             return buildLocalCatalogRecommendation(userPreference, activeMovies);
         }
 
@@ -115,11 +114,12 @@ public class RecommendationService {
                             .prompt()
                             .system(systemMessage)
                             .user(userPrompt)
+                            .functions("searchCineBookCatalog")
                             .call()
                             .content())
-                    .get(6, TimeUnit.SECONDS);
+                    .get(15, TimeUnit.SECONDS);
         } catch (Exception e) {
-            log.warn("Spring AI call failed or timed out (using catalog-aware local recommendation): {}", e.getMessage());
+            log.warn("RecommendationService falling back to local catalog recommender after Spring AI failure: {}", e.getMessage());
             return buildLocalCatalogRecommendation(userPreference, activeMovies);
         }
     }

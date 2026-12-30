@@ -61,7 +61,7 @@ spring:
       api-key: ${GROQ_API_KEY:YOUR_GROQ_API_KEY_HERE}
       chat:
         options:
-          model: ${GROQ_MODEL:llama-3.3-70b-versatile}
+          model: ${GROQ_MODEL:openai/gpt-oss-120b}
           temperature: 0.7
 
 # ===== JWT =====
@@ -94,7 +94,7 @@ app:
 cinebook:
   ai-service:
     url: ${AI_SERVICE_URL:http://localhost:8000}
-    timeout-ms: ${AI_SERVICE_TIMEOUT_MS:8000}
+    timeout-ms: ${AI_SERVICE_TIMEOUT_MS:15000}
     api-key: ${AI_INTERNAL_API_KEY:cinebook-internal-secret-key-change-in-production}
 
 # ===== Actuator =====

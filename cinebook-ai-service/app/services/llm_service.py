@@ -69,7 +69,7 @@ class LLMService:
                     "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
                     "error": "GROQ_API_KEY is missing or placeholder while allow_fallback=False",
                 }
-            logger.info("Using local deterministic tool-selection reasoning (no valid Groq key configured).")
+            logger.warning("LLMService falling back to local deterministic tool-selection reasoning (no valid Groq key configured).")
             return LLMService._mock_reasoning(messages)
 
         from groq import Groq
@@ -147,6 +147,10 @@ class LLMService:
                 "error": last_error or "Groq API completion failed",
             }
 
+        logger.warning(
+            "LLMService falling back to local deterministic tool-selection reasoning after Groq API failure: %s",
+            last_error,
+        )
         fallback = LLMService._mock_reasoning(messages)
         fallback["retry_count"] = retry_count
         fallback["error"] = last_error
