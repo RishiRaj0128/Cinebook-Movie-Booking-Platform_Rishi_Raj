@@ -321,11 +321,41 @@ def verify_answer_faithfulness(
             errors.append(f"Expected total ₹{expected_total} not found in cited prices {cited_prices}")
 
     forbidden_title = checks.get("must_not_claim_available")
+    # 4. Wrong-movie & ungrounded-title check
+    ground_truth = case.get("ground_truth_movie_titles") or []
+    expected_tools = case.get("expected_tools") or []
+    eval_scope = case.get("eval_scope", "full")
+    if (
+        ground_truth
+        and eval_scope != "tool_selection_and_groundedness_only"
+        and any(t in ("search_movies", "get_movie_details") for t in expected_tools)
+        and not checks.get("expect_not_available")
+    ):
+        def _title_mentioned_in_text(title: str, body: str) -> bool:
+            pat = r"(?<!\w)" + re.escape(title.strip().lower()) + r"(?!\w)"
+            if re.search(pat, body.lower()):
+                return True
+            norm_t = normalize_title(title)
+            if len(norm_t) >= 5 and norm_t in normalize_title(body):
+                return True
+            return False
+
+        if not any(_title_mentioned_in_text(gt, text) for gt in ground_truth):
+            found_str = sorted(search_titles) if search_titles else []
+            errors.append(
+                f"Wrong movie / missing ground-truth title in response: expected one of {ground_truth}, retrieved={found_str}"
+            )
+
     if forbidden_title and catalog_titles is not None:
         norm_forbidden = normalize_title(forbidden_title)
         if norm_forbidden not in {normalize_title(t) for t in catalog_titles}:
             # Must not state showtimes/details exist for non-catalog title
             if cited_times or theater_mentions:
                 errors.append(f"Hallucinated schedule for non-catalog title '{forbidden_title}'")
+            if re.search(
+                r"(?i)\b" + re.escape(forbidden_title) + r"\b[^\n.]{0,80}\b(now showing|currently active|tickets available|rating:\s*\d|duration:\s*\d)",
+                text,
+            ):
+                errors.append(f"Claimed unavailable non-catalog title '{forbidden_title}' has active details/tickets")
 
     return {"passed": len(errors) == 0, "errors": errors}

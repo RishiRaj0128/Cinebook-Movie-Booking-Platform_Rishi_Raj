@@ -311,3 +311,127 @@ def test_huggingface_failover_and_clean_synthesis_prompt(monkeypatch, caplog):
     assert "Dune: Part Three" in synth_out["final_response"]
     assert "tools" not in captured["payload"]
     assert all("tool_calls" not in m and m["role"] != "tool" for m in captured["payload"]["messages"])
+
+
+def test_booking_quote_multiple_shows_in_db_does_not_crash():
+    engine = create_engine("sqlite:///:memory:")
+    for tbl in (Movie.__table__, Theater.__table__, Screen.__table__, Show.__table__):
+        tbl.create(engine)
+    Session = sessionmaker(bind=engine)
+
+    with Session() as sqlite_db:
+        movie = Movie(
+            id=uuid.uuid4(),
+            title="Dune: Part Two",
+            description="Desert epic",
+            duration_minutes=167,
+            genre="Science Fiction",
+            language="English",
+            rating=8.1,
+            release_date=datetime(2024, 3, 1),
+            is_active=True,
+        )
+        t1 = Theater(id=uuid.uuid4(), name="PVR Mumbai", city="Mumbai", address="Mumbai")
+        t2 = Theater(id=uuid.uuid4(), name="INOX Delhi", city="Delhi", address="Delhi")
+        s1 = Screen(id=uuid.uuid4(), theater_id=t1.id, name="Screen 1", total_rows=5, total_columns=8)
+        s2 = Screen(id=uuid.uuid4(), theater_id=t2.id, name="Screen 2", total_rows=5, total_columns=8)
+        start = datetime.now() + timedelta(hours=3)
+        show1 = Show(
+            id=uuid.uuid4(),
+            movie_id=movie.id,
+            screen_id=s1.id,
+            start_time=start,
+            end_time=start + timedelta(minutes=180),
+            base_price=25000,
+            is_active=True,
+        )
+        show2 = Show(
+            id=uuid.uuid4(),
+            movie_id=movie.id,
+            screen_id=s2.id,
+            start_time=start + timedelta(hours=2),
+            end_time=start + timedelta(minutes=300),
+            base_price=25000,
+            is_active=True,
+        )
+        sqlite_db.add_all([movie, t1, t2, s1, s2, show1, show2])
+        sqlite_db.commit()
+
+        # Regression test: previously raised MultipleResultsFound via .scalar()
+        res = AgentTools.execute_tool(
+            tool_name="calculate_booking_quote",
+            arguments_json=json.dumps({"num_tickets": 3, "ticket_tier": "PREMIUM"}),
+            db=sqlite_db,
+        )
+        assert res["status"] == "SUCCESS"
+        assert res["output"]["total_paise"] == 135562
+        assert res["output"]["total_amount_inr"] == 1355.62
+        assert res["output"]["price_source"] == "database_show"
+
+
+def test_groq_rpd_and_error_failover_paths(monkeypatch, caplog):
+    import sys
+    import types
+
+    monkeypatch.setattr("app.services.llm_service.settings.GROQ_API_KEY", "gsk_valid_key_format")
+    monkeypatch.setattr("app.services.llm_service.settings.HF_TOKEN", "hf_test_token_123456")
+
+    class DailyRateLimitError(Exception):
+        status_code = 429
+
+    class FakeCompletions:
+        @staticmethod
+        def create(**kwargs):
+            raise DailyRateLimitError("Rate limit reached: requests per day (RPD): Limit 100, Used 100")
+
+    class FakeGroq:
+        def __init__(self, **kwargs):
+            self.chat = types.SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setitem(sys.modules, "groq", types.SimpleNamespace(Groq=FakeGroq))
+    monkeypatch.setattr("app.services.llm_service.time.sleep", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("Must not sleep on RPD")))
+
+    class FakeHfResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "choices": [{
+                    "message": {
+                        "content": "",
+                        "tool_calls": [{
+                            "id": "hf-1",
+                            "function": {"name": "get_showtimes", "arguments": {"movie_title": "Dune", "city": "Mumbai"}},
+                        }],
+                    },
+                    "finish_reason": "tool_calls",
+                }],
+                "usage": {"prompt_tokens": 15, "completion_tokens": 10, "total_tokens": 25},
+            }
+
+    monkeypatch.setattr("app.services.llm_service.httpx.post", lambda *a, **kw: FakeHfResp())
+    with caplog.at_level("WARNING"):
+        res = LLMService.call_llm([{"role": "user", "content": "Showtimes for Dune in Mumbai"}], tools=[{"type": "function"}])
+
+    assert res["provider"] == "huggingface"
+    assert res["provider_fallback"] is True
+    assert res["used_fallback"] is False
+    assert res["retry_count"] == 0
+    assert res["tool_calls"][0]["name"] == "get_showtimes"
+
+    # Both Groq and Hugging Face fail -> strict mode fails, offline mode warns & uses mock
+    def fail_hf(*a, **kw):
+        raise RuntimeError("HF 402 Payment Required")
+
+    monkeypatch.setattr("app.services.llm_service.httpx.post", fail_hf)
+    strict = LLMService.call_llm([{"role": "user", "content": "Find sci-fi movies"}], allow_fallback=False)
+    assert strict["used_fallback"] is True
+    assert strict["provider"] == "none"
+    assert "Groq:" in strict["error"] and "HuggingFace:" in strict["error"]
+
+    with caplog.at_level("WARNING"):
+        relaxed = LLMService.call_llm([{"role": "user", "content": "Find sci-fi movies"}], allow_fallback=True)
+    assert relaxed["used_fallback"] is True
+    assert relaxed["provider"] == "mock_fallback"
+    assert any("falling back" in rec.message.lower() for rec in caplog.records)

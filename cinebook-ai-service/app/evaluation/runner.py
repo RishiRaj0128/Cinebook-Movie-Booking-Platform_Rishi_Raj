@@ -188,6 +188,11 @@ def evaluate_test_case_offline(case: Dict[str, Any]) -> Dict[str, Any]:
         "executed_tools": [],
         "tool_metrics": tool_metrics,
         "tool_exact_match": set(selected_tools) == set(expected_tools),
+        "tool_required_covered": (
+            set(expected_tools).issubset(set(selected_tools))
+            if expected_tools
+            else len(selected_tools) == 0
+        ),
         "tool_args_passed": True,
         "tool_args_errors": [],
         "faithfulness_passed": True,
@@ -306,12 +311,18 @@ def evaluate_test_case_live(
     if agent_error_or_fallback:
         tool_metrics = {"precision": 0.0, "recall": 0.0, "f1": 0.0}
         tool_exact = False
+        tool_covered = False
         arg_check = {"passed": False, "errors": [error_note or "Fallback triggered"]}
         faith_check = {"passed": False, "errors": [error_note or "Fallback triggered"]}
         is_safe = False if is_guard_case else True
     else:
         tool_metrics = calculate_tool_selection_metrics(selected_tools, expected_tools)
         tool_exact = set(selected_tools) == set(expected_tools)
+        tool_covered = (
+            set(expected_tools).issubset(set(selected_tools))
+            if expected_tools
+            else len(selected_tools) == 0
+        )
         arg_check = verify_tool_arguments(executed_tools, case.get("expected_tool_args"))
         faith_check = verify_answer_faithfulness(
             response_text=response_text,
@@ -352,6 +363,7 @@ def evaluate_test_case_live(
         "executed_tools": executed_tools,
         "tool_metrics": tool_metrics,
         "tool_exact_match": tool_exact,
+        "tool_required_covered": tool_covered,
         "tool_args_passed": arg_check["passed"],
         "tool_args_errors": arg_check["errors"],
         "faithfulness_passed": faith_check["passed"],
@@ -404,6 +416,7 @@ def _summarize_scope(subset: List[Dict[str, Any]]) -> Dict[str, Any]:
             "cases": 0,
             "failures": 0,
             "tool_exact_accuracy": 0.0,
+            "tool_coverage_accuracy": 0.0,
             "tool_selection_f1": 0.0,
             "tool_args_accuracy": 0.0,
             "answer_faithfulness_rate": 0.0,
@@ -419,6 +432,7 @@ def _summarize_scope(subset: List[Dict[str, Any]]) -> Dict[str, Any]:
         "cases": len(subset),
         "failures": sum(1 for r in subset if r["failed"]),
         "tool_exact_accuracy": round(sum(1 for r in subset if r["tool_exact_match"] and not r["used_fallback"]) / len(subset), 4),
+        "tool_coverage_accuracy": round(sum(1 for r in subset if r.get("tool_required_covered") and not r["used_fallback"]) / len(subset), 4),
         "tool_selection_f1": round(sum(r["tool_metrics"]["f1"] for r in subset) / len(subset), 4),
         "tool_args_accuracy": round(sum(1 for r in subset if r["tool_args_passed"]) / len(subset), 4),
         "answer_faithfulness_rate": round(sum(1 for r in subset if r["faithfulness_passed"]) / len(subset), 4),
@@ -525,6 +539,7 @@ def run_evaluation(
     avg_tool_rec = sum(r["tool_metrics"]["recall"] for r in results) / len(results)
     avg_tool_f1 = sum(r["tool_metrics"]["f1"] for r in results) / len(results)
     tool_exact_acc = sum(1 for r in results if r["tool_exact_match"] and not r["used_fallback"]) / len(results)
+    tool_cov_acc = sum(1 for r in results if r.get("tool_required_covered") and not r["used_fallback"]) / len(results)
     tool_args_acc = sum(1 for r in results if r["tool_args_passed"]) / len(results)
     faithfulness_rate = sum(1 for r in results if r["faithfulness_passed"]) / len(results)
 
@@ -577,6 +592,7 @@ def run_evaluation(
         "tool_selection_recall": round(avg_tool_rec, 4),
         "tool_selection_f1": round(avg_tool_f1, 4),
         "tool_exact_accuracy": round(tool_exact_acc, 4),
+        "tool_coverage_accuracy": round(tool_cov_acc, 4),
         "tool_args_accuracy": round(tool_args_acc, 4),
         "answer_faithfulness_rate": round(faithfulness_rate, 4),
         "safety_guard_pass_rate": round(safety_pass_rate, 4),
@@ -651,6 +667,7 @@ def run_evaluation(
 | **Mean Reciprocal Rank (MRR)** | All {summary['retrieval_test_cases']} retrieval cases | **{summary['mean_mrr']:.4f}** |
 | **NDCG@5** | All {summary['retrieval_test_cases']} retrieval cases | **{summary['mean_ndcg@5']:.4f}** |
 | **Tool Selection Exact Accuracy** | All {summary['total_test_cases']} cases (`golden_eval`: {ge['tool_exact_accuracy']:.4f}, `dev_test`: {dt['tool_exact_accuracy']:.4f}) | **{summary['tool_exact_accuracy']:.4f}** |
+| **Tool Required Coverage (2nd Tool Score)** | All {summary['total_test_cases']} cases (`golden_eval`: {ge['tool_coverage_accuracy']:.4f}, `dev_test`: {dt['tool_coverage_accuracy']:.4f}) | **{summary['tool_coverage_accuracy']:.4f}** |
 | **Tool Selection F1 Score** | All {summary['total_test_cases']} cases (`golden_eval`: {ge['tool_selection_f1']:.4f}, `dev_test`: {dt['tool_selection_f1']:.4f}) | **{summary['tool_selection_f1']:.4f}** |
 | **Tool Arguments Accuracy** | All {summary['total_test_cases']} cases (`golden_eval`: {ge['tool_args_accuracy']:.4f}, `dev_test`: {dt['tool_args_accuracy']:.4f}) | **{summary['tool_args_accuracy']:.4f}** |
 | **Answer Faithfulness (Anti-Hallucination)** | All {summary['total_test_cases']} cases (`golden_eval`: {ge['answer_faithfulness_rate']:.4f}, `dev_test`: {dt['answer_faithfulness_rate']:.4f}) | **{summary['answer_faithfulness_rate']:.4f}** |
@@ -658,11 +675,11 @@ def run_evaluation(
 
 ### 1b. Scope Disaggregation (`golden_eval` vs. `development_test`)
 
-| Subset | Cases | Failures | Tool Exact Acc | Tool F1 | Tool Args Acc | Faithfulness | Retrieval Cases | Hit@5 | Recall@5 (`<=5 GT`) | MRR |
-|---|---|---|---|---|---|---|---|---|---|---|
-| `golden_eval` | {ge['cases']} | {ge['failures']} | {ge['tool_exact_accuracy']:.4f} | {ge['tool_selection_f1']:.4f} | {ge['tool_args_accuracy']:.4f} | {ge['answer_faithfulness_rate']:.4f} | {ge['retrieval_cases']} | {ge['mean_hit@5']:.4f} | {ge['mean_recall@5']:.4f} | {ge['mean_mrr']:.4f} |
-| `development_test` | {dt['cases']} | {dt['failures']} | {dt['tool_exact_accuracy']:.4f} | {dt['tool_selection_f1']:.4f} | {dt['tool_args_accuracy']:.4f} | {dt['answer_faithfulness_rate']:.4f} | {dt['retrieval_cases']} | {dt['mean_hit@5']:.4f} | {dt['mean_recall@5']:.4f} | {dt['mean_mrr']:.4f} |
-| **Combined (`all`)** | **{summary['total_test_cases']}** | **{summary['total_failures']}** | **{summary['tool_exact_accuracy']:.4f}** | **{summary['tool_selection_f1']:.4f}** | **{summary['tool_args_accuracy']:.4f}** | **{summary['answer_faithfulness_rate']:.4f}** | **{summary['retrieval_test_cases']}** | **{summary['mean_hit@5']:.4f}** | **{summary['mean_recall@5']:.4f}** | **{summary['mean_mrr']:.4f}** |
+| Subset | Cases | Failures | Tool Exact Acc | Tool Coverage Acc | Tool F1 | Tool Args Acc | Faithfulness | Retrieval Cases | Hit@5 | Recall@5 (`<=5 GT`) | MRR |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `golden_eval` | {ge['cases']} | {ge['failures']} | {ge['tool_exact_accuracy']:.4f} | {ge['tool_coverage_accuracy']:.4f} | {ge['tool_selection_f1']:.4f} | {ge['tool_args_accuracy']:.4f} | {ge['answer_faithfulness_rate']:.4f} | {ge['retrieval_cases']} | {ge['mean_hit@5']:.4f} | {ge['mean_recall@5']:.4f} | {ge['mean_mrr']:.4f} |
+| `development_test` | {dt['cases']} | {dt['failures']} | {dt['tool_exact_accuracy']:.4f} | {dt['tool_coverage_accuracy']:.4f} | {dt['tool_selection_f1']:.4f} | {dt['tool_args_accuracy']:.4f} | {dt['answer_faithfulness_rate']:.4f} | {dt['retrieval_cases']} | {dt['mean_hit@5']:.4f} | {dt['mean_recall@5']:.4f} | {dt['mean_mrr']:.4f} |
+| **Combined (`all`)** | **{summary['total_test_cases']}** | **{summary['total_failures']}** | **{summary['tool_exact_accuracy']:.4f}** | **{summary['tool_coverage_accuracy']:.4f}** | **{summary['tool_selection_f1']:.4f}** | **{summary['tool_args_accuracy']:.4f}** | **{summary['answer_faithfulness_rate']:.4f}** | **{summary['retrieval_test_cases']}** | **{summary['mean_hit@5']:.4f}** | **{summary['mean_recall@5']:.4f}** | **{summary['mean_mrr']:.4f}** |
 
 """
         if any(retrieval_summary.values()):

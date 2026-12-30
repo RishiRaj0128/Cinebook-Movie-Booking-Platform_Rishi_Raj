@@ -220,6 +220,72 @@ def test_live_eval_fails_on_wrong_tool_selection(monkeypatch):
     assert "Tool mismatch" in (res["error"] or "")
 
 
+def test_wrong_movie_faithfulness_and_second_tool_score(monkeypatch):
+    # 1. Wrong movie check rejects response naming an unrelated movie vs ground truth
+    wrong = verify_answer_faithfulness(
+        "The closest match is The Odyssey.",
+        [{"tool_name": "search_movies", "arguments": {"query": "immortal warrior"}, "output": [{"title": "The Odyssey"}]}],
+        {
+            "expected_tools": ["search_movies"],
+            "ground_truth_movie_titles": ["Kalki 2898 AD"],
+        },
+        catalog_titles={"Kalki 2898 AD", "The Odyssey"},
+    )
+    assert wrong["passed"] is False
+    assert any("Wrong movie" in e for e in wrong["errors"])
+
+    # Valid ground-truth movie passes
+    right = verify_answer_faithfulness(
+        "Found **Kalki 2898 AD** in the CineBook catalog.",
+        [{"tool_name": "search_movies", "arguments": {"query": "immortal warrior"}, "output": [{"title": "Kalki 2898 AD"}]}],
+        {
+            "expected_tools": ["search_movies"],
+            "ground_truth_movie_titles": ["Kalki 2898 AD"],
+        },
+        catalog_titles={"Kalki 2898 AD", "The Odyssey"},
+    )
+    assert right["passed"] is True
+
+    # 2. Second tool score (tool_required_covered) vs strict tool_exact_match
+    monkeypatch.setattr(
+        "app.agents.graph.CineBookAgent.run",
+        classmethod(
+            lambda cls, **kwargs: {
+                "response": "Found Project Hail Mary.",
+                "tool_calls": [
+                    {"tool_name": "search_movies", "arguments": {"query": "dying sun"}, "status": "SUCCESS", "output": [{"title": "Project Hail Mary"}]},
+                    {"tool_name": "get_movie_details", "arguments": {"title": "Project Hail Mary"}, "status": "SUCCESS", "output": {"title": "Project Hail Mary"}},
+                ],
+                "recommended_movies": [],
+                "intent": "SEARCH",
+                "used_fallback": False,
+                "provider_fallback": False,
+                "providers_used": ["groq"],
+                "retry_count": 0,
+                "token_usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+                "error": None,
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "app.evaluation.runner._evaluate_retrieval_modes",
+        lambda db, query, ground_truth: {"hybrid": {"titles": ["Project Hail Mary"], "hit@5": 1.0, "precision@5": 0.2, "recall@5": 1.0, "mrr": 1.0, "ndcg@5": 1.0, "latency_ms": 1.0}},
+    )
+    res = evaluate_test_case_live(
+        {
+            "id": "live_second_tool_score_test",
+            "query": "Movie about a science teacher saving humanity from a dying sun",
+            "expected_tools": ["search_movies"],
+            "ground_truth_movie_titles": ["Project Hail Mary"],
+            "category": "semantic_scifi",
+        },
+        db=MagicMock(),
+    )
+    assert res["tool_exact_match"] is False
+    assert res["tool_required_covered"] is True
+    assert res["failed"] is True
+
+
 def test_percentile_computation():
     assert percentile([], 50) == 0.0
     vals = [10.0, 20.0, 30.0, 40.0, 100.0]

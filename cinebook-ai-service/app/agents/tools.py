@@ -263,7 +263,8 @@ class AgentTools:
                         price_query = price_query.filter(Movie.title.ilike(f"%{args.movie_title.strip()}%"))
                     if args.city and args.city.strip():
                         price_query = price_query.filter(Theater.city.ilike(f"%{args.city.strip()}%"))
-                    found_base = price_query.order_by(Show.start_time.asc()).scalar()
+                    found_row = price_query.order_by(Show.start_time.asc()).limit(1).first()
+                    found_base = found_row[0] if found_row else None
                     if found_base:
                         base_paise = int(found_base)
                         price_source = "database_show"
