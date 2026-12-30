@@ -29,6 +29,14 @@ def calculate_precision_at_k(retrieved: List[str], ground_truth: List[str], k: i
     return hits / min(len(top_k), k)
 
 
+def calculate_hit_at_k(retrieved: List[str], ground_truth: List[str], k: int = 5) -> float:
+    """Compute Hit@K (1.0 if at least one relevant item appears in top-K, else 0.0)."""
+    if not retrieved or not ground_truth:
+        return 0.0
+    top_k = retrieved[:k]
+    return 1.0 if any(matches_any_ground_truth(item, ground_truth) for item in top_k) else 0.0
+
+
 def calculate_recall_at_k(retrieved: List[str], ground_truth: List[str], k: int = 5) -> float:
     """Compute Recall@K."""
     if not ground_truth:

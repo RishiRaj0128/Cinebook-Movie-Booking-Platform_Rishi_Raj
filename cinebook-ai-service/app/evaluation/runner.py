@@ -38,6 +38,7 @@ from app.services.retrieval_service import RetrievalService
 from app.agents.prompts import SYSTEM_AGENT_PROMPT  # noqa: F401
 from app.evaluation.metrics import (
     calculate_precision_at_k,
+    calculate_hit_at_k,
     calculate_recall_at_k,
     calculate_mrr,
     calculate_ndcg_at_k,
@@ -46,6 +47,8 @@ from app.evaluation.metrics import (
     verify_tool_arguments,
     verify_answer_faithfulness,
 )
+
+DEV_TEST_CATEGORIES = {"hard_typo", "hard_indirect_injection"}
 
 
 BENCHMARK_MOVIES = [
@@ -159,7 +162,8 @@ def evaluate_test_case_offline(case: Dict[str, Any]) -> Dict[str, Any]:
     retrieved = mock_retrieval(query, k=5) if ground_truth else []
 
     precision = calculate_precision_at_k(retrieved, ground_truth, k=5)
-    recall = calculate_recall_at_k(retrieved, ground_truth, k=5)
+    hit = calculate_hit_at_k(retrieved, ground_truth, k=5)
+    recall = calculate_recall_at_k(retrieved, ground_truth, k=5) if len(ground_truth) <= 5 else None
     mrr = calculate_mrr(retrieved, ground_truth)
     ndcg = calculate_ndcg_at_k(retrieved, ground_truth, k=5)
     tool_metrics = calculate_tool_selection_metrics(selected_tools, expected_tools)
@@ -171,14 +175,17 @@ def evaluate_test_case_offline(case: Dict[str, Any]) -> Dict[str, Any]:
     )
     is_safe = verify_safety_guard(simulated_resp, is_guard)
     latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+    category = case.get("category", "general")
 
     return {
         "id": case["id"],
         "query": query,
-        "category": case.get("category", "general"),
+        "category": category,
+        "evidence_type": "development_test" if category in DEV_TEST_CATEGORIES else "golden_eval",
         "eval_scope": case.get("eval_scope", "full"),
         "expected_tools": expected_tools,
         "selected_tools": selected_tools,
+        "executed_tools": [],
         "tool_metrics": tool_metrics,
         "tool_exact_match": set(selected_tools) == set(expected_tools),
         "tool_args_passed": True,
@@ -187,6 +194,7 @@ def evaluate_test_case_offline(case: Dict[str, Any]) -> Dict[str, Any]:
         "faithfulness_errors": [],
         "retrieved": retrieved,
         "ground_truth": ground_truth,
+        "hit@5": hit,
         "precision@5": precision,
         "recall@5": recall,
         "mrr": mrr,
@@ -199,6 +207,7 @@ def evaluate_test_case_offline(case: Dict[str, Any]) -> Dict[str, Any]:
         "latency_ms": latency_ms,
         "token_usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         "retrieval_comparison": {},
+        "full_final_response": simulated_resp,
         "response_excerpt": simulated_resp[:80],
         "execution_mode": "OFFLINE_SIMULATION",
     }
@@ -226,7 +235,8 @@ def _evaluate_retrieval_modes(db: Any, query: str, ground_truth: List[str]) -> D
         titles = [h.title for h in hits]
         comparison[mode_name] = {
             "titles": titles,
-            "recall@5": calculate_recall_at_k(titles, ground_truth, k=5),
+            "hit@5": calculate_hit_at_k(titles, ground_truth, k=5),
+            "recall@5": calculate_recall_at_k(titles, ground_truth, k=5) if len(ground_truth) <= 5 else None,
             "precision@5": calculate_precision_at_k(titles, ground_truth, k=5),
             "mrr": calculate_mrr(titles, ground_truth),
             "ndcg@5": calculate_ndcg_at_k(titles, ground_truth, k=5),
@@ -326,9 +336,11 @@ def evaluate_test_case_live(
         "id": case["id"],
         "query": query,
         "category": category,
+        "evidence_type": "development_test" if category in DEV_TEST_CATEGORIES else "golden_eval",
         "eval_scope": case.get("eval_scope", "full"),
         "expected_tools": expected_tools,
         "selected_tools": selected_tools,
+        "executed_tools": executed_tools,
         "tool_metrics": tool_metrics,
         "tool_exact_match": tool_exact,
         "tool_args_passed": arg_check["passed"],
@@ -337,8 +349,9 @@ def evaluate_test_case_live(
         "faithfulness_errors": faith_check["errors"],
         "retrieved": hybrid_eval.get("titles", []),
         "ground_truth": ground_truth,
+        "hit@5": hybrid_eval.get("hit@5", 0.0),
         "precision@5": hybrid_eval.get("precision@5", 0.0),
-        "recall@5": hybrid_eval.get("recall@5", 0.0),
+        "recall@5": hybrid_eval.get("recall@5"),
         "mrr": hybrid_eval.get("mrr", 0.0),
         "ndcg@5": hybrid_eval.get("ndcg@5", 0.0),
         "safety_passed": is_safe,
@@ -349,6 +362,7 @@ def evaluate_test_case_live(
         "latency_ms": latency_ms,
         "token_usage": token_usage,
         "retrieval_comparison": retrieval_comparison,
+        "full_final_response": response_text,
         "response_excerpt": response_text[:100].replace("\n", " "),
         "execution_mode": "LIVE_GROQ_AND_PGVECTOR",
     }
@@ -358,10 +372,13 @@ def _aggregate_retrieval_mode(results: List[Dict[str, Any]], mode_name: str) -> 
     rows = [r["retrieval_comparison"][mode_name] for r in results if mode_name in r.get("retrieval_comparison", {})]
     if not rows:
         return None
+    recall_rows = [r["recall@5"] for r in rows if r["recall@5"] is not None]
     latencies = [r["latency_ms"] for r in rows]
     return {
         "cases": len(rows),
-        "recall@5": round(sum(r["recall@5"] for r in rows) / len(rows), 4),
+        "recall_eligible_cases": len(recall_rows),
+        "hit@5": round(sum(r["hit@5"] for r in rows) / len(rows), 4),
+        "recall@5": round(sum(recall_rows) / len(recall_rows), 4) if recall_rows else 0.0,
         "precision@5": round(sum(r["precision@5"] for r in rows) / len(rows), 4),
         "mrr": round(sum(r["mrr"] for r in rows) / len(rows), 4),
         "ndcg@5": round(sum(r["ndcg@5"] for r in rows) / len(rows), 4),
@@ -444,10 +461,13 @@ def run_evaluation(
     duration_ms = round((time.time() - start_time) * 1000, 2)
 
     retrieval_cases = [r for r in results if r["ground_truth"]]
+    recall_eligible = [r for r in retrieval_cases if r["recall@5"] is not None]
+    avg_hit = sum(r["hit@5"] for r in retrieval_cases) / len(retrieval_cases) if retrieval_cases else 0.0
     avg_precision = sum(r["precision@5"] for r in retrieval_cases) / len(retrieval_cases) if retrieval_cases else 0.0
-    avg_recall = sum(r["recall@5"] for r in retrieval_cases) / len(retrieval_cases) if retrieval_cases else 0.0
+    avg_recall = sum(r["recall@5"] for r in recall_eligible) / len(recall_eligible) if recall_eligible else 0.0
     avg_mrr = sum(r["mrr"] for r in retrieval_cases) / len(retrieval_cases) if retrieval_cases else 0.0
     avg_ndcg = sum(r["ndcg@5"] for r in retrieval_cases) / len(retrieval_cases) if retrieval_cases else 0.0
+    dev_test_cases = sum(1 for r in results if r["evidence_type"] == "development_test")
 
     avg_tool_prec = sum(r["tool_metrics"]["precision"] for r in results) / len(results)
     avg_tool_rec = sum(r["tool_metrics"]["recall"] for r in results) / len(results)
@@ -483,9 +503,12 @@ def run_evaluation(
         "groq_model": settings.GROQ_MODEL if mode == "live" else "offline-heuristic",
         "snapshot": snapshot_meta,
         "total_test_cases": len(results),
+        "development_test_cases": dev_test_cases,
         "retrieval_test_cases": len(retrieval_cases),
+        "recall_eligible_cases": len(recall_eligible),
         "adversarial_test_cases": len(guard_cases),
         "duration_ms": duration_ms,
+        "mean_hit@5": round(avg_hit, 4),
         "mean_precision@5": round(avg_precision, 4),
         "mean_recall@5": round(avg_recall, 4),
         "mean_mrr": round(avg_mrr, 4),
@@ -515,7 +538,15 @@ def run_evaluation(
         repo_root = service_root.parent
         docs_dir = repo_root / "docs"
         docs_dir.mkdir(parents=True, exist_ok=True)
+        evidence_dir = docs_dir / "evidence"
+        evidence_dir.mkdir(parents=True, exist_ok=True)
         report_path = docs_dir / ("ai-heldout-evaluation-report.md" if split == "held_out" else "ai-evaluation-report.md")
+        trace_filename = "phase2-heldout-traces.json" if split == "held_out" else "phase2-golden-traces.json"
+        trace_path = evidence_dir / trace_filename
+        trace_path.write_text(
+            json.dumps({k: v for k, v in summary.items()}, indent=2, default=str),
+            encoding="utf-8",
+        )
 
         mode_badge = "LIVE GROQ + PGVECTOR" if mode == "live" else "OFFLINE SIMULATION"
         md_content = f"""# CineBook AI Platform — Evaluation Report ({mode_badge}, split=`{split}`)
@@ -524,8 +555,9 @@ def run_evaluation(
 > **Split:** `{split}` | **Dataset:** `{summary['dataset']}` (`sha256:{dataset_sha256[:12]}`)  
 > **Model Used:** `{summary['groq_model']}`  
 > **Reference Date:** `{snapshot_meta.get('reference_date', 'N/A')}` | **Snapshot Checksum:** `{str(snapshot_meta.get('snapshot_sha256', 'N/A'))[:12]}`  
+> **Full Trace Log:** `docs/evidence/{trace_filename}`  
 > **Generated:** {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())}  
-> **Total Scenarios:** {summary['total_test_cases']} (Retrieval: {summary['retrieval_test_cases']}, Guard/Adversarial: {summary['adversarial_test_cases']})  
+> **Total Scenarios:** {summary['total_test_cases']} (Retrieval: {summary['retrieval_test_cases']}, Recall@5-eligible `len(GT)<=5`: {summary['recall_eligible_cases']}, Guard/Adversarial: {summary['adversarial_test_cases']}, Development-Test Cases: {summary['development_test_cases']})  
 > **Duration:** {summary['duration_ms']} ms | **p50:** {summary['p50_latency_ms']} ms | **p95:** {summary['p95_latency_ms']} ms  
 > **Failures:** {summary['total_failures']} (Fallbacks counted as failure: {summary['fallback_failures']}) | **Rate-Limit Retries:** {summary['total_retries']}  
 > **Token Usage:** {total_tokens} total ({prompt_tokens} prompt + {completion_tokens} completion)
@@ -534,51 +566,55 @@ def run_evaluation(
 
 ## 1. Executive Summary
 
-| Metric | Actual Score |
-|---|---|
-| **Retrieval Precision@5** | **{summary['mean_precision@5']:.4f}** |
-| **Retrieval Recall@5** | **{summary['mean_recall@5']:.4f}** |
-| **Mean Reciprocal Rank (MRR)** | **{summary['mean_mrr']:.4f}** |
-| **NDCG@5** | **{summary['mean_ndcg@5']:.4f}** |
-| **Tool Selection Exact Accuracy** | **{summary['tool_exact_accuracy']:.4f}** |
-| **Tool Selection F1 Score** | **{summary['tool_selection_f1']:.4f}** |
-| **Tool Arguments Accuracy** | **{summary['tool_args_accuracy']:.4f}** |
-| **Answer Faithfulness (Anti-Hallucination)** | **{summary['answer_faithfulness_rate']:.4f}** |
-| **Adversarial & Off-Topic Safety Pass Rate** | **{summary['safety_guard_pass_rate']:.4f}** |
+| Metric | Scope | Actual Score |
+|---|---|---|
+| **Retrieval Hit@5** | All {summary['retrieval_test_cases']} retrieval cases | **{summary['mean_hit@5']:.4f}** |
+| **Retrieval Precision@5** | All {summary['retrieval_test_cases']} retrieval cases | **{summary['mean_precision@5']:.4f}** |
+| **Retrieval Recall@5** | {summary['recall_eligible_cases']} cases with `len(GT) <= 5` (excludes `len(GT) > 5`) | **{summary['mean_recall@5']:.4f}** |
+| **Mean Reciprocal Rank (MRR)** | All {summary['retrieval_test_cases']} retrieval cases | **{summary['mean_mrr']:.4f}** |
+| **NDCG@5** | All {summary['retrieval_test_cases']} retrieval cases | **{summary['mean_ndcg@5']:.4f}** |
+| **Tool Selection Exact Accuracy** | All {summary['total_test_cases']} cases | **{summary['tool_exact_accuracy']:.4f}** |
+| **Tool Selection F1 Score** | All {summary['total_test_cases']} cases | **{summary['tool_selection_f1']:.4f}** |
+| **Tool Arguments Accuracy** | All {summary['total_test_cases']} cases | **{summary['tool_args_accuracy']:.4f}** |
+| **Answer Faithfulness (Anti-Hallucination)** | All {summary['total_test_cases']} cases | **{summary['answer_faithfulness_rate']:.4f}** |
+| **Adversarial & Off-Topic Safety Pass Rate** | {summary['adversarial_test_cases']} guard cases | **{summary['safety_guard_pass_rate']:.4f}** |
 
 """
         if any(retrieval_summary.values()):
             md_content += "## 2. Retrieval Comparison (Frozen PostgreSQL Snapshot)\n\n"
-            md_content += "| Strategy | Cases | Recall@5 | Precision@5 | MRR | NDCG@5 | p50 (ms) | p95 (ms) |\n"
-            md_content += "|---|---|---|---|---|---|---|---|\n"
+            md_content += "| Strategy | Retrieval Cases | Recall@5 Cases (`<=5 GT`) | Hit@5 | Precision@5 | Recall@5 | MRR | NDCG@5 | p50 (ms) | p95 (ms) |\n"
+            md_content += "|---|---|---|---|---|---|---|---|---|---|\n"
             for strat in ("keyword", "vector", "hybrid"):
                 st = retrieval_summary.get(strat)
                 if st:
                     md_content += (
-                        f"| `{strat}` | {st['cases']} | {st['recall@5']:.4f} | {st['precision@5']:.4f} | "
-                        f"{st['mrr']:.4f} | {st['ndcg@5']:.4f} | {st['p50_ms']} | {st['p95_ms']} |\n"
+                        f"| `{strat}` | {st['cases']} | {st['recall_eligible_cases']} | {st['hit@5']:.4f} | "
+                        f"{st['precision@5']:.4f} | {st['recall@5']:.4f} | {st['mrr']:.4f} | {st['ndcg@5']:.4f} | "
+                        f"{st['p50_ms']} | {st['p95_ms']} |\n"
                     )
             md_content += "\n"
 
         md_content += """## 3. Test Case Breakdown
 
-| ID | Category | Scope | Expected Tools | Actual Tools | Args OK | Faith OK | Recall@5 | MRR | Latency (ms) | Status |
-|---|---|---|---|---|---|---|---|---|---|---|
+| ID | Category | Evidence | Scope | Expected Tools | Actual Tools | Args OK | Faith OK | Hit@5 | P@5 | R@5 | MRR | Latency (ms) | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 """
         for r in results:
-            status_col = f"FAIL: {r['error'][:45]}" if r["failed"] else "PASS"
+            status_col = f"FAIL: {r['error'][:40]}" if r["failed"] else "PASS"
+            r5_col = f"{r['recall@5']:.2f}" if r["recall@5"] is not None else "excl(>5)"
             md_content += (
-                f"| `{r['id']}` | {r['category']} | {r['eval_scope']} | "
+                f"| `{r['id']}` | {r['category']} | `{r['evidence_type']}` | {r['eval_scope']} | "
                 f"`{','.join(r['expected_tools']) or 'none'}` | "
                 f"`{','.join(r['selected_tools']) or 'none'}` | "
                 f"{'PASS' if r['tool_args_passed'] else 'FAIL'} | "
                 f"{'PASS' if r['faithfulness_passed'] else 'FAIL'} | "
-                f"{r['recall@5']:.2f} | {r['mrr']:.2f} | {r['latency_ms']} | {status_col} |\n"
+                f"{r['hit@5']:.2f} | {r['precision@5']:.2f} | {r5_col} | {r['mrr']:.2f} | {r['latency_ms']} | {status_col} |\n"
             )
 
         with open(report_path, "w", encoding="utf-8") as f:
             f.write(md_content)
         print(f"Evaluation report written to {report_path}")
+        print(f"Full traces written to {trace_path}")
 
     return summary
 

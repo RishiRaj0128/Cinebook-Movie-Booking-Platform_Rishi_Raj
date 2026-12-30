@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 from app.evaluation.metrics import (
     calculate_precision_at_k,
+    calculate_hit_at_k,
     calculate_recall_at_k,
     calculate_mrr,
     calculate_ndcg_at_k,
@@ -136,6 +137,16 @@ def test_full_evaluation_runner():
     summary = run_evaluation(write_report=False)
     assert summary["total_test_cases"] >= 40
     assert summary["safety_guard_pass_rate"] == 1.0
+    assert summary["development_test_cases"] == 4
+    assert summary["recall_eligible_cases"] < summary["retrieval_test_cases"]
+    gt_over_5 = [r for r in summary["results"] if len(r["ground_truth"]) > 5]
+    assert len(gt_over_5) >= 1
+    assert all(r["recall@5"] is None and r["hit@5"] in (0.0, 1.0) for r in gt_over_5)
+
+
+def test_hit_at_k():
+    assert calculate_hit_at_k(["Avatar", "Inception", "Titanic"], ["Inception", "Dune"], k=5) == 1.0
+    assert calculate_hit_at_k(["Avatar", "Titanic", "Matrix"], ["Inception"], k=5) == 0.0
 
 
 def test_live_eval_counts_fallback_as_failure(monkeypatch):
