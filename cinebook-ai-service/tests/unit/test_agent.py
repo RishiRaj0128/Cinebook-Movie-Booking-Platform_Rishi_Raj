@@ -313,14 +313,14 @@ def test_huggingface_failover_and_clean_synthesis_prompt(monkeypatch, caplog):
     assert all("tool_calls" not in m and m["role"] != "tool" for m in captured["payload"]["messages"])
 
 
-def test_booking_quote_multiple_shows_in_db_does_not_crash():
+def test_booking_quote_multiple_shows_and_pricing_util_half_paisa():
     engine = create_engine("sqlite:///:memory:")
     for tbl in (Movie.__table__, Theater.__table__, Screen.__table__, Show.__table__):
         tbl.create(engine)
     Session = sessionmaker(bind=engine)
 
     with Session() as sqlite_db:
-        movie = Movie(
+        m1 = Movie(
             id=uuid.uuid4(),
             title="Dune: Part Two",
             description="Desert epic",
@@ -331,42 +331,87 @@ def test_booking_quote_multiple_shows_in_db_does_not_crash():
             release_date=datetime(2024, 3, 1),
             is_active=True,
         )
+        m2 = Movie(
+            id=uuid.uuid4(),
+            title="Kantara",
+            description="Folklore action",
+            duration_minutes=147,
+            genre="Action",
+            language="Kannada",
+            rating=7.2,
+            release_date=datetime(2022, 9, 30),
+            is_active=True,
+        )
         t1 = Theater(id=uuid.uuid4(), name="PVR Mumbai", city="Mumbai", address="Mumbai")
         t2 = Theater(id=uuid.uuid4(), name="INOX Delhi", city="Delhi", address="Delhi")
         s1 = Screen(id=uuid.uuid4(), theater_id=t1.id, name="Screen 1", total_rows=5, total_columns=8)
         s2 = Screen(id=uuid.uuid4(), theater_id=t2.id, name="Screen 2", total_rows=5, total_columns=8)
         start = datetime.now() + timedelta(hours=3)
+        # Same movie across 2 shows at 30000 paise (uniform price)
         show1 = Show(
-            id=uuid.uuid4(),
-            movie_id=movie.id,
-            screen_id=s1.id,
-            start_time=start,
-            end_time=start + timedelta(minutes=180),
-            base_price=25000,
-            is_active=True,
+            id=uuid.uuid4(), movie_id=m1.id, screen_id=s1.id,
+            start_time=start, end_time=start + timedelta(minutes=180),
+            base_price=30000, is_active=True,
         )
         show2 = Show(
-            id=uuid.uuid4(),
-            movie_id=movie.id,
-            screen_id=s2.id,
-            start_time=start + timedelta(hours=2),
-            end_time=start + timedelta(minutes=300),
-            base_price=25000,
-            is_active=True,
+            id=uuid.uuid4(), movie_id=m1.id, screen_id=s2.id,
+            start_time=start + timedelta(hours=2), end_time=start + timedelta(minutes=300),
+            base_price=30000, is_active=True,
         )
-        sqlite_db.add_all([movie, t1, t2, s1, s2, show1, show2])
+        # Second movie with two DIFFERENT prices in DB (30000 vs 45000)
+        show3 = Show(
+            id=uuid.uuid4(), movie_id=m2.id, screen_id=s1.id,
+            start_time=start + timedelta(hours=4), end_time=start + timedelta(minutes=420),
+            base_price=45000, is_active=True,
+        )
+        show4 = Show(
+            id=uuid.uuid4(), movie_id=m2.id, screen_id=s2.id,
+            start_time=start + timedelta(hours=5), end_time=start + timedelta(minutes=480),
+            base_price=35000, is_active=True,
+        )
+        sqlite_db.add_all([m1, m2, t1, t2, s1, s2, show1, show2, show3, show4])
         sqlite_db.commit()
 
-        # Regression test: previously raised MultipleResultsFound via .scalar()
-        res = AgentTools.execute_tool(
+        # 1. No movie or city given -> uses default 25000 without picking any DB show
+        #    AND verifies 3 PREMIUM half-paisa case: 112500 * 0.025 = 2812.5 -> Java Math.round = 2813 -> ₹1355.63
+        no_filter = AgentTools.execute_tool(
             tool_name="calculate_booking_quote",
             arguments_json=json.dumps({"num_tickets": 3, "ticket_tier": "PREMIUM"}),
             db=sqlite_db,
         )
-        assert res["status"] == "SUCCESS"
-        assert res["output"]["total_paise"] == 135562
-        assert res["output"]["total_amount_inr"] == 1355.62
-        assert res["output"]["price_source"] == "database_show"
+        assert no_filter["status"] == "SUCCESS"
+        out = no_filter["output"]
+        assert out["price_source"] == "default_show_base_price"
+        assert out["base_price_paise"] == 25000
+        assert out["subtotal_paise"] == 112500
+        assert out["convenience_fee_paise"] == 2813
+        assert out["convenience_fee_inr"] == 28.13
+        assert out["gst_18_percent_paise"] == 20250
+        assert out["total_paise"] == 135563
+        assert out["total_amount_inr"] == 1355.63
+
+        # 2. Matching shows sharing one price -> uses that DB price (30000 paise -> 45000 unit * 2 = 90000)
+        uniform = AgentTools.execute_tool(
+            tool_name="calculate_booking_quote",
+            arguments_json=json.dumps({"num_tickets": 2, "ticket_tier": "PREMIUM", "movie_title": "Dune: Part Two"}),
+            db=sqlite_db,
+        )
+        assert uniform["status"] == "SUCCESS"
+        assert uniform["output"]["price_source"] == "database_show"
+        assert uniform["output"]["base_price_paise"] == 30000
+        assert uniform["output"]["subtotal_paise"] == 90000
+
+        # 3. Matching shows with different prices -> asks which show instead of picking arbitrarily
+        ambig = AgentTools.execute_tool(
+            tool_name="calculate_booking_quote",
+            arguments_json=json.dumps({"num_tickets": 2, "ticket_tier": "REGULAR", "movie_title": "Kantara"}),
+            db=sqlite_db,
+        )
+        assert ambig["status"] == "SUCCESS"
+        assert ambig["output"]["needs_clarification"] is True
+        assert "which show" in ambig["output"]["message"].lower()
+        assert len(ambig["output"]["matching_shows"]) == 2
+        assert "total_amount_inr" not in ambig["output"]
 
 
 def test_groq_rpd_and_error_failover_paths(monkeypatch, caplog):

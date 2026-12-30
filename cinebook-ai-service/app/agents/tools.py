@@ -1,4 +1,5 @@
 import json
+import math
 import time
 import uuid
 from datetime import datetime, timezone
@@ -33,6 +34,11 @@ class BookingQuoteArgs(BaseModel):
     ticket_tier: str = Field(default="REGULAR", description="REGULAR, PREMIUM, or RECLINER")
     movie_title: Optional[str] = Field(None, description="Optional movie title to look up show base price")
     city: Optional[str] = Field(None, description="Optional city to match active show base price")
+
+
+def _java_round(value: float) -> int:
+    """Match Java Math.round(double) = (long) Math.floor(a + 0.5d) for non-negative prices."""
+    return int(math.floor(value + 0.5))
 
 
 TIER_MULTIPLIERS = {
@@ -249,52 +255,84 @@ class AgentTools:
                 if tier not in TIER_MULTIPLIERS:
                     raise ValueError(f"Unsupported ticket_tier '{args.ticket_tier}'. Choose REGULAR, PREMIUM, or RECLINER.")
 
+                has_movie = bool(args.movie_title and args.movie_title.strip())
+                has_city = bool(args.city and args.city.strip())
+
                 base_paise = DEFAULT_SHOW_BASE_PRICE_PAISE
                 price_source = "default_show_base_price"
-                if db is not None:
+                ambiguous_shows: List[Dict[str, Any]] = []
+
+                if (has_movie or has_city) and db is not None:
                     price_query = (
-                        db.query(Show.base_price)
+                        db.query(Show, Movie, Screen, Theater)
                         .join(Movie, Show.movie_id == Movie.id)
                         .join(Screen, Show.screen_id == Screen.id)
                         .join(Theater, Screen.theater_id == Theater.id)
                         .filter(Show.is_active.is_(True), Movie.is_active.is_(True))
                     )
-                    if args.movie_title and args.movie_title.strip():
+                    if has_movie:
                         price_query = price_query.filter(Movie.title.ilike(f"%{args.movie_title.strip()}%"))
-                    if args.city and args.city.strip():
+                    if has_city:
                         price_query = price_query.filter(Theater.city.ilike(f"%{args.city.strip()}%"))
-                    found_row = price_query.order_by(Show.start_time.asc()).limit(1).first()
-                    found_base = found_row[0] if found_row else None
-                    if found_base:
-                        base_paise = int(found_base)
+                    matched_rows = price_query.order_by(Show.start_time.asc()).limit(10).all()
+                    distinct_prices = sorted({
+                        int(show.base_price)
+                        for show, _m, _s, _t in matched_rows
+                        if show.base_price is not None
+                    })
+                    if len(distinct_prices) == 1:
+                        base_paise = distinct_prices[0]
                         price_source = "database_show"
+                    elif len(distinct_prices) > 1:
+                        ambiguous_shows = [
+                            {
+                                "show_id": str(show.id),
+                                "movie": movie.title,
+                                "city": theater.city,
+                                "theater": theater.name,
+                                "screen": screen.name,
+                                "start_time": show.start_time.isoformat(),
+                                "base_price_paise": int(show.base_price),
+                                "regular_inr": round(int(show.base_price) / 100.0, 2),
+                            }
+                            for show, movie, screen, theater in matched_rows
+                        ]
 
-                # Exact integer paise arithmetic matching backend PricingUtil.java
-                unit_price_paise = round(base_paise * TIER_MULTIPLIERS[tier])
-                subtotal_paise = unit_price_paise * args.num_tickets
-                convenience_fee_paise = round(subtotal_paise * CONVENIENCE_FEE_RATE)
-                gst_paise = round(subtotal_paise * GST_RATE)
-                total_paise = subtotal_paise + convenience_fee_paise + gst_paise
+                if ambiguous_shows:
+                    result_data = {
+                        "needs_clarification": True,
+                        "message": "Multiple matching shows have different base prices. Please ask the user which show they want before calculating a quote.",
+                        "matching_shows": ambiguous_shows,
+                        "num_tickets": args.num_tickets,
+                        "tier": tier,
+                    }
+                else:
+                    # Exact integer paise arithmetic and Math.round parity matching backend PricingUtil.java
+                    unit_price_paise = _java_round(base_paise * TIER_MULTIPLIERS[tier])
+                    subtotal_paise = unit_price_paise * args.num_tickets
+                    convenience_fee_paise = _java_round(subtotal_paise * CONVENIENCE_FEE_RATE)
+                    gst_paise = _java_round(subtotal_paise * GST_RATE)
+                    total_paise = subtotal_paise + convenience_fee_paise + gst_paise
 
-                result_data = {
-                    "tier": tier,
-                    "multiplier": TIER_MULTIPLIERS[tier],
-                    "num_tickets": args.num_tickets,
-                    "base_price_paise": base_paise,
-                    "price_source": price_source,
-                    "unit_price_paise": unit_price_paise,
-                    "subtotal_paise": subtotal_paise,
-                    "convenience_fee_paise": convenience_fee_paise,
-                    "gst_18_percent_paise": gst_paise,
-                    "total_paise": total_paise,
-                    "unit_price_inr": round(unit_price_paise / 100.0, 2),
-                    "subtotal_inr": round(subtotal_paise / 100.0, 2),
-                    "convenience_fee_inr": round(convenience_fee_paise / 100.0, 2),
-                    "gst_18_percent_inr": round(gst_paise / 100.0, 2),
-                    "total_amount_inr": round(total_paise / 100.0, 2),
-                    "pricing_rule": "PricingUtil parity: 1.0x/1.5x/2.0x + 2.5% fee + 18% GST on subtotal",
-                    "note": "Quote valid for 10 minutes. Select seats on seatmap to proceed.",
-                }
+                    result_data = {
+                        "tier": tier,
+                        "multiplier": TIER_MULTIPLIERS[tier],
+                        "num_tickets": args.num_tickets,
+                        "base_price_paise": base_paise,
+                        "price_source": price_source,
+                        "unit_price_paise": unit_price_paise,
+                        "subtotal_paise": subtotal_paise,
+                        "convenience_fee_paise": convenience_fee_paise,
+                        "gst_18_percent_paise": gst_paise,
+                        "total_paise": total_paise,
+                        "unit_price_inr": round(unit_price_paise / 100.0, 2),
+                        "subtotal_inr": round(subtotal_paise / 100.0, 2),
+                        "convenience_fee_inr": round(convenience_fee_paise / 100.0, 2),
+                        "gst_18_percent_inr": round(gst_paise / 100.0, 2),
+                        "total_amount_inr": round(total_paise / 100.0, 2),
+                        "pricing_rule": "PricingUtil parity: 1.0x/1.5x/2.0x + 2.5% fee + 18% GST on subtotal",
+                        "note": "Quote valid for 10 minutes. Select seats on seatmap to proceed.",
+                    }
             else:
                 status = "REJECTED"
                 error_msg = f"Tool '{tool_name}' is not in the approved allowlist."
